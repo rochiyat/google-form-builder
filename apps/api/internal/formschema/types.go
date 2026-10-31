@@ -119,6 +119,8 @@ type Settings struct {
 	IsQuiz               bool   `json:"isQuiz"`
 	ConfirmationMessage  string `json:"confirmationMessage"`
 	NotifyOnResponse     bool   `json:"notifyOnResponse"` // email ringkasan respons baru ke pemilik
+	// ReleaseScore: "" / "immediate" = skor tampil setelah submit; "manual" = dirilis pemilik setelah ditinjau.
+	ReleaseScore string `json:"releaseScore,omitempty"`
 }
 
 // Answer adalah jawaban satu pertanyaan. Hanya field yang relevan dengan tipe yang diisi.

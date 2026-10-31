@@ -29,7 +29,11 @@
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		X-Frame-Options SAMEORIGIN
 		-Server
 	}
+
+	# Halaman responden (/f/*) boleh disematkan di situs lain lewat iframe ("Sematkan HTML");
+	# halaman lain (editor, dashboard, login) tetap hanya boleh dibingkai origin sendiri.
+	@not_public_form not path /f/*
+	header @not_public_form X-Frame-Options SAMEORIGIN
 }

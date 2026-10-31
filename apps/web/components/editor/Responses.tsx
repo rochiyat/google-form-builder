@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Eye, FileSpreadsheet, FileText, Inbox, LoaderCircle, Sheet } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Eye, FileSpreadsheet, FileText, Inbox, LoaderCircle, Mail, Sheet } from "lucide-react";
 import { OTHER, isQuestion, type Answer, type Item } from "@formbuilder/form-schema";
-import { api, type EditableForm, type ExportJob, type ResponseRow, type Stat } from "@/lib/api";
+import { api, ApiError, type EditableForm, type ExportJob, type ResponseRow, type Stat } from "@/lib/api";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
 import { fileNameOf } from "@/lib/upload";
@@ -78,6 +78,39 @@ export function Responses({ id }: { id: string }) {
     }
   }
 
+  const patchRow = (rid: string, patch: Partial<ResponseRow>) =>
+    setRows((rs) => rs.map((r) => (r.id === rid ? { ...r, ...patch } : r)));
+
+  async function saveGrade(r: ResponseRow, qid: string, points: number) {
+    if (r.grades[qid] === points) return;
+    try {
+      const { score } = await api<{ score: number }>(`/forms/${id}/responses/${r.id}/grades`, {
+        method: "PATCH",
+        body: JSON.stringify({ grades: { [qid]: points } }),
+      });
+      patchRow(r.id, { score, grades: { ...r.grades, [qid]: points } });
+    } catch (e) {
+      setToast(e instanceof ApiError && e.fields ? Object.values(e.fields).join("; ") : (e as Error).message);
+    }
+  }
+
+  /** Rilis nilai ke email responden; ids kosong = semua yang belum dirilis. */
+  async function release(ids: string[]) {
+    try {
+      const { released } = await api<{ released: number }>(`/forms/${id}/scores/release`, {
+        method: "POST",
+        body: JSON.stringify({ responseIds: ids }),
+      });
+      const now = new Date().toISOString();
+      setRows((rs) =>
+        rs.map((r) => ((!ids.length || ids.includes(r.id)) && r.email && r.score !== null && !r.scoreReleasedAt ? { ...r, scoreReleasedAt: now } : r)),
+      );
+      setToast(released ? `Nilai dirilis ke ${released} responden` : "Tidak ada nilai baru untuk dirilis");
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  }
+
   if (error) return <p className="p-8 text-red-600">{error}</p>;
   if (!form)
     return (
@@ -91,6 +124,8 @@ export function Responses({ id }: { id: string }) {
     );
 
   const row = rows[index];
+  const canGrade = form.role !== "viewer";
+  const unreleased = rows.filter((r) => r.email && r.score !== null && !r.scoreReleasedAt).length;
 
   return (
     <div className="min-h-screen" style={{ background: form.theme.background, ["--brand" as string]: form.theme.color }}>
@@ -132,6 +167,14 @@ export function Responses({ id }: { id: string }) {
               )}
             </Menu>
           </div>
+          {canGrade && form.settings.isQuiz && form.settings.releaseScore === "manual" && unreleased > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[color-mix(in_srgb,var(--brand)_8%,white)] px-3 py-2 text-sm">
+              <span className="flex-1">{unreleased} nilai belum dirilis.</span>
+              <button className="btn btn-primary h-8" onClick={() => release([])}>
+                <Mail size={16} /> Rilis semua nilai
+              </button>
+            </div>
+          )}
           <nav className="mt-4 flex justify-center text-sm font-medium" aria-label="Tampilan respons">
             {(["summary", "individual"] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t}
@@ -217,10 +260,22 @@ export function Responses({ id }: { id: string }) {
                 <p className="text-xl">{form.title}</p>
                 <p className="mt-2 text-sm text-[var(--muted)]">
                   Dikirim {timeFmt.format(new Date(row.submittedAt))}
+                  {row.updatedAt && <> · diedit {timeFmt.format(new Date(row.updatedAt))}</>}
                   {row.email && <> · {row.email}</>}
                 </p>
                 {row.maxScore !== null && (
-                  <p className="mt-2 text-sm font-medium">Skor: {row.score} / {row.maxScore}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <p className="text-sm font-medium">Skor: {row.score} / {row.maxScore}</p>
+                    {row.scoreReleasedAt ? (
+                      <span className="text-xs text-[var(--muted)]">Nilai sudah dirilis</span>
+                    ) : (
+                      row.email && canGrade && (
+                        <button className="btn btn-outline h-8" onClick={() => release([row.id])}>
+                          <Mail size={16} /> Rilis nilai
+                        </button>
+                      )
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -229,7 +284,22 @@ export function Responses({ id }: { id: string }) {
               const files = row.answers[q.id]?.files;
               return (
                 <div key={q.id} className="card">
-                  <p className="text-base">{q.title}</p>
+                  <div className="flex items-start gap-3">
+                    <p className="min-w-0 flex-1 text-base">{q.title}</p>
+                    {row.maxScore !== null && q.quiz && row.answers[q.id] && !canGrade && (
+                      <span className="shrink-0 text-sm text-[var(--muted)]">
+                        {row.grades?.[q.id] ?? 0} / {q.quiz.points}
+                      </span>
+                    )}
+                    {row.maxScore !== null && q.quiz && row.answers[q.id] && canGrade && (
+                      <GradeInput
+                        key={`${row.id}-${q.id}`}
+                        value={row.grades?.[q.id] ?? 0}
+                        max={q.quiz.points}
+                        onCommit={(p) => saveGrade(row, q.id, p)}
+                      />
+                    )}
+                  </div>
                   {files?.length ? (
                     <div className="mt-3"><FileLinks formId={id} keys={files} /></div>
                   ) : (
@@ -267,6 +337,33 @@ function formatAnswer(q: Item, a?: Answer): string {
       .join("; ");
   }
   return a.files?.map(fileNameOf).join(", ") ?? "";
+}
+
+/** Poin satu jawaban; disimpan saat fokus keluar atau Enter. */
+function GradeInput({ value, max, onCommit }: { value: number; max: number; onCommit: (p: number) => void }) {
+  const [v, setV] = useState(String(value));
+  const commit = () => {
+    const n = Math.trunc(Number(v));
+    if (v.trim() === "" || !Number.isFinite(n) || n < 0 || n > max) return setV(String(value));
+    onCommit(n);
+  };
+  return (
+    <label className="flex shrink-0 items-center gap-1 text-sm text-[var(--muted)]">
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={max}
+        className={`field w-14 text-center ${value === max ? "text-green-700" : "text-[var(--text)]"}`}
+        value={v}
+        aria-label="Poin"
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      />
+      / {max}
+    </label>
+  );
 }
 
 function FileLinks({ formId, keys }: { formId: string; keys: string[] }) {

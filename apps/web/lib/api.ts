@@ -39,8 +39,25 @@ export interface FormSummary {
   title: string;
   slug: string;
   status: "draft" | "published";
+  /** Peran user saat ini atas form ini. */
+  role: "owner" | "editor" | "viewer";
+  ownerEmail: string;
   responseCount: number;
   updatedAt: string;
+}
+
+export interface Collaborator {
+  userId: string;
+  email: string;
+  name: string;
+  avatarUrl: string;
+  role: "owner" | "editor" | "viewer";
+}
+
+export interface Collaborators {
+  people: Collaborator[];
+  /** true hanya untuk pemilik form. */
+  canManage: boolean;
 }
 
 export interface EditableForm {
@@ -73,7 +90,12 @@ export interface ResponseRow {
   answers: Answers;
   score: number | null;
   maxScore: number | null;
+  /** Poin per pertanyaan kuis (otomatis, bisa diubah pemilik). */
+  grades: Record<string, number>;
+  scoreReleasedAt: string | null;
   submittedAt: string;
+  /** Terisi bila responden mengedit responsnya. */
+  updatedAt: string | null;
 }
 
 export interface ExportJob {

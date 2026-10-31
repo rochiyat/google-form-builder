@@ -16,7 +16,14 @@ const (
 	TypeAggregate = "response:aggregate"
 	TypeNotify    = "form:notify"
 	TypeExport    = "export:xlsx"
+	TypeScoreMail = "response:score"
+	TypeShareMail = "form:shared"
 )
+
+type sharePayload struct {
+	FormID string `json:"formId"`
+	UserID string `json:"userId"`
+}
 
 type aggregatePayload struct {
 	ResponseID string `json:"responseId"`
@@ -54,6 +61,16 @@ func (c *Client) ResponseSubmitted(ctx context.Context, formID, responseID strin
 		return nil // email ringkasan untuk form ini sudah dijadwalkan
 	}
 	return err
+}
+
+// ScoreReleased mengantre email nilai untuk satu respons yang skornya baru dirilis.
+func (c *Client) ScoreReleased(ctx context.Context, responseID string) error {
+	return c.enqueue(ctx, TypeScoreMail, aggregatePayload{responseID}, asynq.MaxRetry(5))
+}
+
+// Shared mengantre email undangan untuk kolaborator baru.
+func (c *Client) Shared(ctx context.Context, formID, userID string) error {
+	return c.enqueue(ctx, TypeShareMail, sharePayload{formID, userID}, asynq.MaxRetry(5))
 }
 
 func (c *Client) Export(ctx context.Context, exportID string) error {

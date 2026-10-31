@@ -24,6 +24,7 @@ import {
   EllipsisVertical,
   Eye,
   Image as ImageIcon,
+  Link2,
   ImagePlus,
   LoaderCircle,
   Redo2,
@@ -37,7 +38,6 @@ import {
 import { newId, newItem, type FormSettings, type ItemType } from "@formbuilder/form-schema";
 import { api, ApiError, type EditableForm } from "@/lib/api";
 import { useEditor, type Snapshot } from "@/lib/editor-store";
-import { Dialog } from "@/components/ui/Dialog";
 import { HeaderImage } from "@/components/ui/HeaderImage";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
@@ -45,6 +45,7 @@ import { EditorHeader } from "./EditorHeader";
 import { EditorContext, useImagePicker } from "./ImagePicker";
 import { QuestionCard } from "./QuestionCard";
 import { SettingsPanel } from "./SettingsPanel";
+import { ShareDialog } from "./ShareDialog";
 import { ThemeMenu } from "./ThemeMenu";
 
 const AUTOSAVE_MS = 800;
@@ -64,7 +65,14 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [slug, setSlug] = useState("");
   const [published, setPublished] = useState(false);
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  // Peran Pelihat: semua kontrol dinonaktifkan dan autosave tidak berjalan (server juga menolak).
+  const [readOnly, setReadOnly] = useState(false);
+  const readOnlyRef = useRef(false);
+  // Pelihat tidak mengaktifkan kartu: tampilan tetap ringkas tanpa kontrol edit yang nonaktif.
+  useEffect(() => {
+    if (readOnly && activeId) setActive(null);
+  }, [readOnly, activeId, setActive]);
+  const [share, setShare] = useState<{ url: string; justPublished: boolean } | null>(null);
   const closeToast = useCallback(() => setToast(null), [setToast]);
   const header = useImagePicker((url) => update((d) => void (d.theme.headerImageUrl = url)));
 
@@ -74,6 +82,8 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
       .then((f) => {
         setSlug(f.slug);
         setPublished(f.status === "published");
+        readOnlyRef.current = f.role === "viewer";
+        setReadOnly(f.role === "viewer");
         load(
           {
             title: f.title,
@@ -92,6 +102,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
   const saving = useRef(false);
   useEffect(() => {
     return useEditor.subscribe((s, prev) => {
+      if (readOnlyRef.current) return;
       if (s.change === prev.change || s.status === "conflict") return;
       clearTimeout(timer.current);
       timer.current = setTimeout(save, AUTOSAVE_MS);
@@ -156,7 +167,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
       const r = await api<{ version: number; slug: string }>(`/forms/${id}/publish`, { method: "POST" });
       setSlug(r.slug);
       setPublished(true);
-      setShareUrl(`${window.location.origin}/f/${r.slug}`);
+      setShare({ url: `${window.location.origin}/f/${r.slug}`, justPublished: true });
     } catch (e) {
       const fields = e instanceof ApiError && e.fields ? Object.values(e.fields).join("; ") : "";
       setToast(`Gagal memublikasikan: ${(e as Error).message} ${fields}`.trim());
@@ -259,15 +270,17 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
         id={id}
         title={doc.title}
         tab={tab}
-        status={<SaveStatus status={status} />}
+        status={readOnly ? <span className="hidden text-sm text-[var(--muted)] md:inline">Hanya lihat</span> : <SaveStatus status={status} />}
         actions={
           <>
-            <ThemeMenu
-              theme={doc.theme}
-              onChange={(t) => update((d) => void (d.theme = t))}
-              onPickHeader={header.pick}
-              uploading={header.uploading}
-            />
+            {!readOnly && (
+              <ThemeMenu
+                theme={doc.theme}
+                onChange={(t) => update((d) => void (d.theme = t))}
+                onPickHeader={header.pick}
+                uploading={header.uploading}
+              />
+            )}
             {published && slug ? (
               <a className="icon-btn" href={`/f/${slug}`} target="_blank" rel="noreferrer" aria-label="Pratinjau" title="Pratinjau versi terbit">
                 <Eye size={20} />
@@ -277,33 +290,52 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
                 <Eye size={20} />
               </button>
             )}
-            <button className="icon-btn hidden sm:inline-flex" onClick={undo} disabled={!past.length} aria-label="Urungkan" title="Urungkan (Ctrl+Z)">
-              <Undo2 size={20} />
-            </button>
-            <button className="icon-btn hidden sm:inline-flex" onClick={redo} disabled={!future.length} aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)">
-              <Redo2 size={20} />
-            </button>
-            <button className="btn btn-primary ml-1 hidden sm:inline-flex" onClick={publish}>
-              Publikasikan
-            </button>
-            <button className="icon-btn text-[var(--brand)] sm:hidden" onClick={publish} aria-label="Publikasikan">
-              <Send size={20} />
-            </button>
+            {!readOnly && (
+              <>
+                <button className="icon-btn hidden sm:inline-flex" onClick={undo} disabled={!past.length} aria-label="Urungkan" title="Urungkan (Ctrl+Z)">
+                  <Undo2 size={20} />
+                </button>
+                <button className="icon-btn hidden sm:inline-flex" onClick={redo} disabled={!future.length} aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)">
+                  <Redo2 size={20} />
+                </button>
+                <button className="btn btn-primary ml-1 hidden sm:inline-flex" onClick={publish}>
+                  Publikasikan
+                </button>
+                <button className="icon-btn text-[var(--brand)] sm:hidden" onClick={publish} aria-label="Publikasikan">
+                  <Send size={20} />
+                </button>
+              </>
+            )}
             <Menu
               trigger={({ toggle }) => (
-                <button className="icon-btn sm:hidden" onClick={toggle} aria-label="Opsi lainnya">
+                <button className="icon-btn" onClick={toggle} aria-label="Opsi lainnya" title="Opsi lainnya">
                   <EllipsisVertical size={20} />
                 </button>
               )}
             >
               {(close) => (
                 <>
-                  <button className="menu-item" disabled={!past.length} onClick={() => (undo(), close())}>
+                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!past.length} onClick={() => (undo(), close())}>
                     <Undo2 size={18} className="text-[var(--muted)]" /> Urungkan
                   </button>
-                  <button className="menu-item" disabled={!future.length} onClick={() => (redo(), close())}>
+                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!future.length} onClick={() => (redo(), close())}>
                     <Redo2 size={18} className="text-[var(--muted)]" /> Ulangi
                   </button>
+                  <button
+                    className="menu-item"
+                    disabled={!published}
+                    title={published ? undefined : "Publikasikan dulu"}
+                    onClick={() => (setShare({ url: `${window.location.origin}/f/${slug}`, justPublished: false }), close())}
+                  >
+                    <Send size={18} className="text-[var(--muted)]" /> Kirim / sematkan formulir
+                  </button>
+                  <a
+                    className={`menu-item ${published ? "" : "pointer-events-none opacity-50"}`}
+                    aria-disabled={!published}
+                    href={`/forms/${id}/prefill`}
+                  >
+                    <Link2 size={18} className="text-[var(--muted)]" /> Dapatkan link isian otomatis
+                  </a>
                 </>
               )}
             </Menu>
@@ -319,7 +351,16 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
         </div>
       )}
 
-      <main className="px-2 pb-28 pt-3 sm:px-4 sm:pt-6 lg:pb-16" onClick={() => setActive(null)}>
+      {readOnly && (
+        <p className="mx-auto mt-4 max-w-[770px] px-2 sm:px-4">
+          <span className="block rounded-lg bg-white px-4 py-3 text-sm shadow-sm">
+            Anda memiliki akses <b>Pelihat</b>: formulir ini hanya bisa dilihat. Minta pemilik mengubah peran Anda menjadi Editor untuk menyunting.
+          </span>
+        </p>
+      )}
+
+      <main className={`px-2 pt-3 sm:px-4 sm:pt-6 lg:pb-16 ${readOnly ? "pb-16" : "pb-28"}`} onClick={() => setActive(null)}>
+        <fieldset disabled={readOnly} className="contents">
         <div ref={column} className="relative mx-auto max-w-[770px]">
           {tab === "settings" ? (
             <SettingsPanel settings={doc.settings} set={setSetting} />
@@ -458,7 +499,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
                 ))}
               </div>
 
-              <aside className="absolute left-full top-0 ml-3 hidden h-full lg:block" onClick={(e) => e.stopPropagation()}>
+              <aside className={`absolute left-full top-0 ml-3 hidden h-full ${readOnly ? "" : "lg:block"}`} onClick={(e) => e.stopPropagation()}>
                 <div
                   className="absolute flex flex-col rounded-lg border border-[var(--line)] bg-white py-1 shadow-sm transition-[top] duration-200"
                   style={{ top: toolbarTop }}
@@ -475,9 +516,10 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
             </>
           )}
         </div>
+        </fieldset>
       </main>
 
-      {tab === "questions" && (
+      {tab === "questions" && !readOnly && (
         <div
           className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t border-[var(--line)] bg-white px-2 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shadow-[0_-1px_3px_rgba(60,64,67,.1)] lg:hidden"
           role="toolbar"
@@ -491,43 +533,12 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
         </div>
       )}
 
-      <Dialog
-        open={!!shareUrl}
-        title="Formulir dipublikasikan"
-        onClose={() => setShareUrl(null)}
-        actions={
-          <>
-            <a className="btn btn-text" href={shareUrl ?? "#"} target="_blank" rel="noreferrer">
-              Buka
-            </a>
-            <button className="btn btn-primary" onClick={() => setShareUrl(null)}>
-              Selesai
-            </button>
-          </>
-        }
-      >
-        <p>Bagikan link ini kepada responden. Perubahan berikutnya baru terlihat setelah Anda memublikasikan ulang.</p>
-        <div className="mt-4 flex items-center gap-2">
-          <input
-            readOnly
-            value={shareUrl ?? ""}
-            onFocus={(e) => e.target.select()}
-            className="field min-w-0 flex-1 text-[var(--text)]"
-            aria-label="Link formulir"
-          />
-          <button
-            className="btn btn-text"
-            onClick={() =>
-              navigator.clipboard
-                ?.writeText(shareUrl ?? "")
-                .then(() => setToast("Link disalin ke papan klip"))
-                .catch(() => setToast("Gagal menyalin; salin link secara manual"))
-            }
-          >
-            Salin
-          </button>
-        </div>
-      </Dialog>
+      <ShareDialog
+        url={share?.url ?? null}
+        justPublished={!!share?.justPublished}
+        onClose={() => setShare(null)}
+        notify={setToast}
+      />
       <Snackbar message={toast} onClose={closeToast} className="bottom-20 lg:bottom-6" />
     </div>
   );

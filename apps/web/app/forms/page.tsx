@@ -14,9 +14,11 @@ import {
   Search,
   Trash2,
   X,
+  LogOut,
+  Users,
 } from "lucide-react";
-import { defaultSettings, defaultTheme, emptyForm } from "@formbuilder/form-schema";
-import { api, type FormSummary } from "@/lib/api";
+import { api, getMe, type FormSummary } from "@/lib/api";
+import { TEMPLATES, type Template } from "@/lib/templates";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { ConfirmDialog } from "@/components/ui/Dialog";
@@ -33,7 +35,7 @@ export default function FormsPage() {
   const [forms, setForms] = useState<FormSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("grid");
   const [toDelete, setToDelete] = useState<FormSummary | null>(null);
@@ -58,22 +60,27 @@ export default function FormsPage() {
     }
   }
 
-  async function create() {
-    setCreating(true);
+  async function create(t: Template) {
+    setCreating(t.id);
     try {
-      const { id } = await api<{ id: string }>("/forms", {
-        method: "POST",
-        body: JSON.stringify({
-          title: "Formulir tanpa judul",
-          schema: emptyForm(),
-          settings: defaultSettings(),
-          theme: defaultTheme(),
-        }),
-      });
+      const { id } = await api<{ id: string }>("/forms", { method: "POST", body: JSON.stringify(t.build()) });
       router.push(`/forms/${id}/edit`);
     } catch (e) {
       setToast((e as Error).message);
-      setCreating(false);
+      setCreating(null);
+    }
+  }
+
+  // Kolaborator menghapus form dari daftarnya dengan mencabut aksesnya sendiri.
+  async function leave(f: FormSummary) {
+    try {
+      const me = await getMe();
+      if (!me) return;
+      await api(`/forms/${f.id}/collaborators/${me.id}`, { method: "DELETE" });
+      setForms((fs) => fs?.filter((x) => x.id !== f.id) ?? null);
+      setToast(`Anda keluar dari "${f.title}"`);
+    } catch (e) {
+      setToast((e as Error).message);
     }
   }
 
@@ -123,17 +130,28 @@ export default function FormsPage() {
         <section className="bg-[#f1f3f4] py-5 sm:py-6">
           <div className="mx-auto max-w-[880px] px-4">
             <h2 className="mb-3 text-base text-[var(--text)]">Mulai formulir baru</h2>
-            <button
-              onClick={create}
-              disabled={creating}
-              className="group w-32 text-left disabled:opacity-60 sm:w-40"
-              aria-label="Buat formulir kosong"
-            >
-              <span className="flex aspect-[4/3] items-center justify-center rounded border border-[var(--line)] bg-white transition group-hover:border-[var(--brand)]">
-                <Plus size={56} strokeWidth={1.5} className="text-[var(--brand)]" />
-              </span>
-              <span className="mt-2 block text-sm font-medium">{creating ? "Membuat…" : "Formulir kosong"}</span>
-            </button>
+            {/* Geser ke samping di layar sempit, seperti galeri template Google Forms. */}
+            <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1 sm:gap-4">
+              {TEMPLATES.map((t) => (
+                <li key={t.id} className="shrink-0 snap-start">
+                  <button
+                    onClick={() => create(t)}
+                    disabled={!!creating}
+                    className="group w-32 text-left disabled:opacity-60 sm:w-40"
+                    aria-label={`Buat formulir: ${t.name}`}
+                  >
+                    <span className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded border border-[var(--line)] bg-white transition group-hover:border-[var(--brand)]">
+                      {t.id === "blank" ? (
+                        <Plus size={56} strokeWidth={1.5} className="text-[var(--brand)]" />
+                      ) : (
+                        <TemplatePreview template={t} />
+                      )}
+                    </span>
+                    <span className="mt-2 block truncate text-sm font-medium">{creating === t.id ? "Membuat…" : t.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
       )}
@@ -178,9 +196,9 @@ export default function FormsPage() {
                     {f.title || "Formulir tanpa judul"}
                   </Link>
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                    <FileText size={16} className="shrink-0 text-[#7248b9]" />
+                    <FormIcon form={f} size={16} />
                     <span className="min-w-0 flex-1 truncate">{dateFmt.format(new Date(f.updatedAt))}</span>
-                    <FormMenu form={f} onDelete={() => setToDelete(f)} />
+                    <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} />
                   </div>
                 </div>
               </li>
@@ -203,18 +221,19 @@ export default function FormsPage() {
                 className="grid grid-cols-[1fr_2.5rem] items-center gap-x-4 rounded px-2 py-2 hover:bg-[#f1f3f4] md:grid-cols-[1fr_8rem_7rem_8rem_2.5rem]"
               >
                 <Link href={`/forms/${f.id}/edit`} className="flex min-w-0 items-center gap-3">
-                  <FileText size={20} className="shrink-0 text-[#7248b9]" />
+                  <FormIcon form={f} size={20} />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{f.title || "Formulir tanpa judul"}</span>
                     <span className="block text-xs text-[var(--muted)] md:hidden">
                       {statusLabel(f)} · {f.responseCount} respons · {dateFmt.format(new Date(f.updatedAt))}
+                      {f.role !== "owner" && <> · milik {f.ownerEmail}</>}
                     </span>
                   </span>
                 </Link>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{statusLabel(f)}</span>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{f.responseCount}</span>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{dateFmt.format(new Date(f.updatedAt))}</span>
-                <FormMenu form={f} onDelete={() => setToDelete(f)} />
+                <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} />
               </li>
             ))}
           </ul>
@@ -236,7 +255,17 @@ export default function FormsPage() {
 
 const statusLabel = (f: FormSummary) => (f.status === "published" ? "Dipublikasikan" : "Draf");
 
-function FormMenu({ form, onDelete }: { form: FormSummary; onDelete: () => void }) {
+/** Ikon formulir; formulir milik orang lain memakai ikon orang dan menyebut pemiliknya. */
+function FormIcon({ form, size }: { form: FormSummary; size: number }) {
+  if (form.role === "owner") return <FileText size={size} className="shrink-0 text-[#7248b9]" />;
+  return (
+    <span title={`Dibagikan oleh ${form.ownerEmail}`} className="shrink-0">
+      <Users size={size} className="text-[#7248b9]" aria-label={`Dibagikan oleh ${form.ownerEmail}`} />
+    </span>
+  );
+}
+
+function FormMenu({ form, onDelete, onLeave }: { form: FormSummary; onDelete: () => void; onLeave: () => void }) {
   return (
     <Menu
       trigger={({ toggle }) => (
@@ -257,16 +286,29 @@ function FormMenu({ form, onDelete }: { form: FormSummary; onDelete: () => void 
               Buka formulir publik
             </a>
           )}
-          <button
-            className="menu-item"
-            onClick={() => {
-              close();
-              onDelete();
-            }}
-          >
-            <Trash2 size={18} className="text-[var(--muted)]" />
-            Hapus
-          </button>
+          {form.role === "owner" ? (
+            <button
+              className="menu-item"
+              onClick={() => {
+                close();
+                onDelete();
+              }}
+            >
+              <Trash2 size={18} className="text-[var(--muted)]" />
+              Hapus
+            </button>
+          ) : (
+            <button
+              className="menu-item"
+              onClick={() => {
+                close();
+                onLeave();
+              }}
+            >
+              <LogOut size={18} className="text-[var(--muted)]" />
+              Keluar dari formulir
+            </button>
+          )}
         </>
       )}
     </Menu>
@@ -309,5 +351,24 @@ function Skeleton({ view }: { view: View }) {
         <div key={i} className="aspect-[4/5] animate-pulse rounded-md bg-gray-100" />
       ))}
     </div>
+  );
+}
+
+/** Pratinjau mini template: warna tema, judul, dan tiga pertanyaan pertama. */
+function TemplatePreview({ template }: { template: Template }) {
+  const t = useMemo(() => template.build(), [template]);
+  const items = t.schema.sections[0].items.slice(0, 3);
+  return (
+    <span className="flex h-full w-full flex-col gap-1 p-2" style={{ background: t.theme.background }}>
+      <span className="block overflow-hidden rounded-sm bg-white">
+        <span className="block h-1" style={{ background: t.theme.color }} />
+        <span className="block truncate px-1.5 py-1 text-[9px] font-medium leading-tight">{t.title}</span>
+      </span>
+      {items.map((it, i) => (
+        <span key={i} className="block rounded-sm bg-white px-1.5 py-1">
+          <span className="block truncate text-[7px] leading-tight text-[var(--muted)]">{it.title}</span>
+        </span>
+      ))}
+    </span>
   );
 }

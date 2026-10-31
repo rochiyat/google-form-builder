@@ -19,7 +19,35 @@ export function SettingsPanel({ settings, set }: Props) {
   return (
     <div className="space-y-3">
       <Group title="Jadikan kuis" desc="Tetapkan nilai poin, kunci jawaban, dan nilai otomatis.">
-        {toggle("isQuiz", "Jadikan ini kuis", "Responden melihat skornya setelah mengirim.")}
+        {toggle("isQuiz", "Jadikan ini kuis", "Atur kunci jawaban dan poin di setiap pertanyaan (menu Kunci jawaban).")}
+        {settings.isQuiz && (
+          <fieldset className="py-4">
+            <legend className="text-sm font-medium">Rilis nilai</legend>
+            {(
+              [
+                ["immediate", "Langsung setelah dikirim", "Responden melihat skornya di halaman konfirmasi."],
+                ["manual", "Nanti, setelah tinjauan manual", "Nilai dikirim lewat email saat Anda merilisnya di tab Respons. Mengaktifkan pengumpulan email."],
+              ] as const
+            ).map(([value, title, desc]) => (
+              <label key={value} className="mt-3 flex cursor-pointer items-start gap-3">
+                <input
+                  type="radio"
+                  name="releaseScore"
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]"
+                  checked={(settings.releaseScore ?? "immediate") === value}
+                  onChange={() => {
+                    set("releaseScore", value);
+                    if (value === "manual") set("collectEmail", true); // nilai dikirim ke email responden
+                  }}
+                />
+                <span>
+                  <span className="block text-sm">{title}</span>
+                  <span className="block text-sm text-[var(--muted)]">{desc}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
       </Group>
 
       <Group title="Respons" desc="Kelola cara respons dikumpulkan dan dilindungi.">

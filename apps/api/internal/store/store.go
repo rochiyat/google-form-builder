@@ -50,6 +50,8 @@ type FormSummary struct {
 	Title         string    `json:"title"`
 	Slug          string    `json:"slug"`
 	Status        string    `json:"status"`
+	Role          string    `json:"role"` // peran user yang meminta: owner | editor | viewer
+	OwnerEmail    string    `json:"ownerEmail"`
 	ResponseCount int       `json:"responseCount"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
@@ -70,7 +72,10 @@ type Response struct {
 	Answers     formschema.Answers `json:"answers"`
 	Score       *int               `json:"score"`
 	MaxScore    *int               `json:"maxScore"`
+	Grades      map[string]int     `json:"grades"`
+	Released    *time.Time         `json:"scoreReleasedAt"`
 	SubmittedAt time.Time          `json:"submittedAt"`
+	UpdatedAt   *time.Time         `json:"updatedAt"`
 }
 
 type Stat struct {
@@ -126,20 +131,23 @@ func (s *Store) Access(ctx context.Context, formID, userID string, edit bool) er
 	return nil
 }
 
-func (s *Store) CreateForm(ctx context.Context, ownerID, title string, schema formschema.Form,
+func (s *Store) CreateForm(ctx context.Context, ownerID, title, description string, schema formschema.Form,
 	settings formschema.Settings, theme json.RawMessage) (string, error) {
 	var id string
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO forms (owner_id, title, slug, draft_schema, settings, theme)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		ownerID, title, newSlug(), schema, settings, theme).Scan(&id)
+		INSERT INTO forms (owner_id, title, description, slug, draft_schema, settings, theme)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		ownerID, title, description, newSlug(), schema, settings, theme).Scan(&id)
 	return id, err
 }
 
 func (s *Store) ListForms(ctx context.Context, userID string) ([]FormSummary, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT f.id, f.title, f.slug, f.status, f.updated_at,
-		       (SELECT count(*) FROM responses r WHERE r.form_id = f.id)
+		       (SELECT count(*) FROM responses r WHERE r.form_id = f.id),
+		       CASE WHEN f.owner_id = $1 THEN 'owner'
+		            ELSE (SELECT p.role FROM form_permissions p WHERE p.form_id = f.id AND p.user_id = $1) END,
+		       (SELECT u.email FROM users u WHERE u.id = f.owner_id)
 		FROM forms f
 		WHERE f.deleted_at IS NULL
 		  AND (f.owner_id = $1 OR EXISTS (SELECT 1 FROM form_permissions p WHERE p.form_id = f.id AND p.user_id = $1))
@@ -150,7 +158,7 @@ func (s *Store) ListForms(ctx context.Context, userID string) ([]FormSummary, er
 	out := []FormSummary{}
 	for rows.Next() {
 		var f FormSummary
-		if err := rows.Scan(&f.ID, &f.Title, &f.Slug, &f.Status, &f.UpdatedAt, &f.ResponseCount); err != nil {
+		if err := rows.Scan(&f.ID, &f.Title, &f.Slug, &f.Status, &f.UpdatedAt, &f.ResponseCount, &f.Role, &f.OwnerEmail); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -303,15 +311,12 @@ func (s *Store) InsertResponse(ctx context.Context, p *PublicForm, r NewResponse
 	}
 	defer tx.Rollback(ctx)
 
-	var score, maxScore *int
-	if r.IsQuiz {
-		score, maxScore = &r.Result.Score, &r.Result.MaxScore
-	}
+	score, maxScore := scoreArgs(r)
 	editToken = randString(32)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO responses (form_id, version_id, respondent_id, email, answers, score, max_score, edit_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		p.FormID, p.VersionID, r.RespondentID, r.Email, r.Result.Answers, score, maxScore, editToken).Scan(&id)
+		INSERT INTO responses (form_id, version_id, respondent_id, email, answers, score, max_score, grades, edit_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		p.FormID, p.VersionID, r.RespondentID, r.Email, r.Result.Answers, score, maxScore, grades(r), hashToken(editToken)).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -319,7 +324,28 @@ func (s *Store) InsertResponse(ctx context.Context, p *PublicForm, r NewResponse
 		}
 		return "", "", err
 	}
+	if err := writeAnswers(ctx, tx, id, r); err != nil {
+		return "", "", err
+	}
+	return id, editToken, tx.Commit(ctx)
+}
 
+func scoreArgs(r NewResponse) (score, maxScore *int) {
+	if r.IsQuiz {
+		return &r.Result.Score, &r.Result.MaxScore
+	}
+	return nil, nil
+}
+
+func grades(r NewResponse) map[string]int {
+	if !r.IsQuiz || r.Result.Points == nil {
+		return map[string]int{}
+	}
+	return r.Result.Points
+}
+
+// writeAnswers mengisi tabel turunan (response_answers, response_files) untuk satu respons.
+func writeAnswers(ctx context.Context, tx pgx.Tx, id string, r NewResponse) error {
 	batch := &pgx.Batch{}
 	for qid, a := range r.Result.Answers {
 		var text *string
@@ -335,10 +361,7 @@ func (s *Store) InsertResponse(ctx context.Context, p *PublicForm, r NewResponse
 		batch.Queue(`INSERT INTO response_files (response_id, question_id, s3_key, size, mime) VALUES ($1, $2, $3, $4, $5)`,
 			id, f.QuestionID, f.Key, f.Size, f.Mime)
 	}
-	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-		return "", "", err
-	}
-	return id, editToken, tx.Commit(ctx)
+	return tx.SendBatch(ctx, batch).Close()
 }
 
 // optionKeys meratakan pilihan dan sel grid ("baris:kolom") menjadi kunci statistik.
@@ -351,6 +374,15 @@ func optionKeys(a formschema.Answer) []string {
 		}
 	}
 	return opts
+}
+
+// statKeys adalah option_id question_stats yang dinaikkan oleh satu jawaban ("" = total jawaban).
+func statKeys(a formschema.Answer) []string {
+	keys := append([]string{""}, optionKeys(a)...)
+	if a.Number != nil {
+		keys = append(keys, strconv.FormatFloat(*a.Number, 'f', -1, 64))
+	}
+	return keys
 }
 
 // Aggregate menambahkan satu respons ke question_stats (tab Ringkasan). Idempoten:
@@ -373,11 +405,7 @@ func (s *Store) Aggregate(ctx context.Context, responseID string) error {
 	}
 	batch := &pgx.Batch{}
 	for qid, a := range answers {
-		keys := append([]string{""}, optionKeys(a)...)
-		if a.Number != nil {
-			keys = append(keys, strconv.FormatFloat(*a.Number, 'f', -1, 64))
-		}
-		for _, k := range keys {
+		for _, k := range statKeys(a) {
 			batch.Queue(`INSERT INTO question_stats (form_id, question_id, option_id, count) VALUES ($1, $2, $3, 1)
 				ON CONFLICT (form_id, question_id, option_id) DO UPDATE SET count = question_stats.count + 1`,
 				formID, qid, k)
@@ -398,7 +426,7 @@ func (s *Store) ListResponses(ctx context.Context, formID, userID string, limit,
 		return nil, 0, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, email, answers, score, max_score, submitted_at FROM responses
+		SELECT id, email, answers, score, max_score, grades, score_released_at, submitted_at, updated_at FROM responses
 		WHERE form_id = $1 ORDER BY submitted_at DESC LIMIT $2 OFFSET $3`, formID, limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -406,7 +434,7 @@ func (s *Store) ListResponses(ctx context.Context, formID, userID string, limit,
 	out := []Response{}
 	for rows.Next() {
 		var r Response
-		if err := rows.Scan(&r.ID, &r.Email, &r.Answers, &r.Score, &r.MaxScore, &r.SubmittedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Email, &r.Answers, &r.Score, &r.MaxScore, &r.Grades, &r.Released, &r.SubmittedAt, &r.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)

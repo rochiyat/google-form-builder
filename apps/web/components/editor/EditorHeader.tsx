@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
+import { UserPlus } from "lucide-react";
+import { Snackbar } from "@/components/ui/Snackbar";
+import { CollaboratorsDialog } from "./CollaboratorsDialog";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { AppLogo } from "@/components/ui/AppLogo";
 
@@ -19,6 +22,9 @@ type Props = {
 };
 
 export function EditorHeader({ id, title, tab, status, actions, responseCount }: Props) {
+  const [sharing, setSharing] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const closeToast = useCallback(() => setToast(null), []);
   const tabs: { key: EditorTab; label: string; href: string }[] = [
     { key: "questions", label: "Pertanyaan", href: `/forms/${id}/edit` },
     { key: "responses", label: "Respons", href: `/forms/${id}/responses` },
@@ -34,6 +40,9 @@ export function EditorHeader({ id, title, tab, status, actions, responseCount }:
         <h1 className="min-w-0 truncate text-base sm:text-lg">{title || "Formulir tanpa judul"}</h1>
         {status}
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <button className="icon-btn" onClick={() => setSharing(true)} aria-label="Kolaborator" title="Tambahkan kolaborator">
+            <UserPlus size={20} />
+          </button>
           {actions}
           <span className="ml-1">
             <UserMenu />
@@ -64,6 +73,8 @@ export function EditorHeader({ id, title, tab, status, actions, responseCount }:
           );
         })}
       </nav>
+      <CollaboratorsDialog formId={id} open={sharing} onClose={() => setSharing(false)} notify={setToast} />
+      <Snackbar message={toast} onClose={closeToast} />
     </header>
   );
 }

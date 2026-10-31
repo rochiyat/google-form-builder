@@ -30,6 +30,8 @@ func (w *Worker) Mux() *asynq.ServeMux {
 	mux.HandleFunc(TypeAggregate, w.aggregate)
 	mux.HandleFunc(TypeNotify, w.notify)
 	mux.HandleFunc(TypeExport, w.export)
+	mux.HandleFunc(TypeScoreMail, w.scoreMail)
+	mux.HandleFunc(TypeShareMail, w.shareMail)
 	return mux
 }
 
@@ -88,6 +90,69 @@ func (w *Worker) notify(ctx context.Context, t *asynq.Task) error {
 		return fmt.Errorf("kirim email: %w", err)
 	}
 	return w.Store.MarkNotified(ctx, d.FormID, d.Until)
+}
+
+func (w *Worker) scoreMail(ctx context.Context, t *asynq.Task) error {
+	p, err := decode[aggregatePayload](t)
+	if err != nil {
+		return err
+	}
+	m, err := w.Store.ScoreMail(ctx, p.ResponseID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if w.Mail == nil {
+		slog.Warn("email nilai dilewati: SMTP belum dikonfigurasi", "response", p.ResponseID)
+		return nil
+	}
+	return w.Mail.Send(mail.Message{
+		To:      m.Email,
+		Subject: "Nilai Anda: " + m.Title,
+		Text:    fmt.Sprintf("Nilai Anda untuk %q: %d / %d.\n", m.Title, m.Score, m.MaxScore),
+		HTML: fmt.Sprintf(`<div style="font-family:Roboto,Arial,sans-serif;color:#202124">
+<p>Nilai Anda untuk <b>%s</b>:</p><p style="font-size:28px;margin:8px 0">%d / %d</p></div>`,
+			html.EscapeString(m.Title), m.Score, m.MaxScore),
+	})
+}
+
+func (w *Worker) shareMail(ctx context.Context, t *asynq.Task) error {
+	p, err := decode[sharePayload](t)
+	if err != nil {
+		return err
+	}
+	m, err := w.Store.ShareMail(ctx, p.FormID, p.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // akses sudah dicabut sebelum email terkirim
+	}
+	if err != nil {
+		return err
+	}
+	if w.Mail == nil {
+		slog.Warn("email undangan dilewati: SMTP belum dikonfigurasi", "form", p.FormID)
+		return nil
+	}
+	who := m.InviterEml
+	if m.InviterNm != "" {
+		who = m.InviterNm + " (" + m.InviterEml + ")"
+	}
+	action := "mengedit"
+	if m.Role == "viewer" {
+		action = "melihat"
+	}
+	link := fmt.Sprintf("%s/forms/%s/edit", w.WebOrigin, p.FormID)
+	return w.Mail.Send(mail.Message{
+		To:      m.ToEmail,
+		Subject: fmt.Sprintf("%s membagikan formulir: %s", who, m.Title),
+		Text:    fmt.Sprintf("%s mengundang Anda untuk %s formulir %q.\n\nBuka: %s\n", who, action, m.Title, link),
+		HTML: fmt.Sprintf(`<div style="font-family:Roboto,Arial,sans-serif;color:#202124">
+<p>%s mengundang Anda untuk %s formulir <b>%s</b>.</p>
+<p><a href="%s" style="display:inline-block;background:#673ab7;color:#fff;padding:10px 20px;border-radius:4px;text-decoration:none">Buka formulir</a></p>
+<p style="color:#5f6368;font-size:12px">Masuk dengan akun Google untuk alamat email ini.</p></div>`,
+			html.EscapeString(who), action, html.EscapeString(m.Title), html.EscapeString(link)),
+	})
 }
 
 func (w *Worker) export(ctx context.Context, t *asynq.Task) error {

@@ -76,6 +76,21 @@ Test: `pnpm test:api` (validasi & percabangan) dan `pnpm typecheck`.
   teks, regex untuk jawaban singkat/paragraf, dan jumlah pilihan untuk kotak centang. Responden melihat
   error saat mengetik (`validationMessage` di `packages/form-schema`); server tetap memvalidasi ulang.
 - Notifikasi email ke pemilik saat ada respons baru (tab Setelan). Lihat [Worker](#worker).
+- Berbagi ke kolaborator (ikon orang+ di header editor): undang lewat email sebagai Editor atau
+  Pelihat, ubah peran, cabut akses; kolaborator bisa keluar sendiri. Hanya pemilik yang mengelola akses
+  dan menghapus form. Pelihat melihat editor dalam mode baca-saja. Email undangan dikirim worker;
+  akun undangan tersambung saat orang itu login Google dengan email yang sama.
+- Template di dashboard (kontak, konfirmasi kehadiran, umpan balik, pendaftaran, kuis), didefinisikan
+  di `apps/web/lib/templates.ts`.
+- Link isian otomatis (menu ⋮ editor): `?p.<idPertanyaan>=<nilai>`; pilihan memakai label opsi.
+- Kirim / sematkan (menu ⋮ editor): link atau kode iframe. Hanya `/f/*` yang boleh di-iframe
+  (`frame-ancestors *`); halaman lain tetap `SAMEORIGIN` (Caddyfile + `next.config.ts`).
+- Edit respons setelah mengirim (setelan "Izinkan edit"): link `/f/<slug>/edit/<id>#t=<token>`.
+  Token ada di fragmen URL sehingga tidak masuk log server, dan disimpan sebagai SHA-256.
+  Saat diedit, statistik lama dikurangi dan skor dihitung ulang.
+- Kuis: kunci jawaban & poin per pertanyaan, nilai maksimum menghitung pertanyaan yang tidak dijawab,
+  penilaian manual per pertanyaan di tab Respons, dan rilis nilai "langsung" atau "manual"
+  (dikirim lewat email oleh worker).
 
 ## Kontrak skema
 
@@ -155,6 +170,7 @@ unduhan file jawaban dilayani lewat redirect ke presigned GET (unduhan hanya unt
 | --- | --- | --- |
 | Upload file responden | 20 / menit | IP + form |
 | Upload file responden | 100 / jam | IP |
+| Muat / simpan edit respons | 30 / menit | IP + form |
 
 Inisialisasi Garage sekali (Docker):
 
@@ -199,9 +215,9 @@ terlihat di http://localhost:8025. Kolom waktu XLSX memakai zona `TZ` (default c
 
 | Fase | Item |
 | --- | --- |
-| 1 | UI sharing ke kolaborator (tabel `form_permissions` sudah ada), folder |
-| 3 | Kolaborasi real-time (Yjs), pre-filled link, embed, template, edit respons via `edit_token`, rilis nilai quiz manual |
+| 1 | Folder |
+| 3 | Kolaborasi real-time (Yjs); sharing kolaborator sudah tersedia |
 | 4 | Load test endpoint submit, WCAG, i18n, backup, observability (Sentry, OpenTelemetry) |
 
-Fase 2 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
+Fase 2 selesai; fase 3 selesai kecuali kolaborasi real-time. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

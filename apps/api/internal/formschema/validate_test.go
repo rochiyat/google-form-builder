@@ -85,6 +85,21 @@ func TestQuizScore(t *testing.T) {
 	}
 }
 
+// Pertanyaan kuis yang tidak dijawab tetap masuk nilai maksimum; poin dicatat per pertanyaan.
+func TestQuizUnansweredCountsInMax(t *testing.T) {
+	f := sampleForm()
+	f.Sections[0].Items[0].Quiz = &Quiz{Points: 2, Correct: []string{"o2"}}
+	f.Sections[0].Items[1].Quiz = &Quiz{Points: 4, Correct: []string{"a@b.c"}} // tidak dijawab
+	f.Sections[1].Items[0].Quiz = &Quiz{Points: 3}                             // tanpa kunci: dinilai manual
+	res, errs := ValidateSubmission(f, Answers{"q1": {Choices: []string{"o1"}}, "q2": {Text: "ITB"}})
+	if errs != nil || res.Score != 0 || res.MaxScore != 9 {
+		t.Fatalf("score=%d/%d errs=%v", res.Score, res.MaxScore, errs)
+	}
+	if p, ok := res.Points["q2"]; !ok || p != 0 || res.Points["q1"] != 0 {
+		t.Fatalf("points=%v", res.Points)
+	}
+}
+
 func TestLoopGuard(t *testing.T) {
 	f := Form{Sections: []Section{{ID: "a", Next: "b"}, {ID: "b", Next: "a"}}}
 	if got := VisitedSections(f, nil); len(got) != 2 {

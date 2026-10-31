@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
+import { answersFromParams } from "@formbuilder/form-schema";
 import { api, ApiError, type PublicForm } from "@/lib/api";
 import { FormRenderer } from "@/components/renderer/FormRenderer";
 
@@ -14,15 +15,23 @@ async function load(slug: string): Promise<PublicForm> {
   }
 }
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const form = await load((await params).slug);
   return { title: form.title, description: form.description };
 }
 
-export default async function PublicFormPage({ params }: Props) {
+export default async function PublicFormPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const form = await load(slug);
-  return <FormRenderer slug={slug} form={form} />;
+  // Link isian otomatis: ?p.<idPertanyaan>=<nilai>
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(await searchParams)) {
+    for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) query.append(k, x);
+  }
+  return <FormRenderer slug={slug} form={form} initialAnswers={answersFromParams(form.schema, query)} />;
 }

@@ -7,6 +7,13 @@ const API = process.env.API_INTERNAL_URL ?? "http://localhost:8080";
 
 const config: NextConfig = {
   transpilePackages: ["@formbuilder/form-schema"],
+  async headers() {
+    // Selaras dengan Caddyfile: formulir publik boleh di-iframe, sisanya tidak.
+    return [
+      { source: "/f/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors *" }] },
+      { source: "/((?!f/).*)", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }] },
+    ];
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API}/api/:path*` }];
   },

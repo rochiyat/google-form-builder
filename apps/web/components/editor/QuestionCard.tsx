@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -7,6 +8,7 @@ import {
   AlignLeft,
   Calendar,
   Check,
+  ClipboardCheck,
   ChevronDown,
   Circle,
   CircleChevronDown,
@@ -34,6 +36,7 @@ import { Menu } from "@/components/ui/Menu";
 import { Switch } from "@/components/ui/Switch";
 import { useImagePicker } from "./ImagePicker";
 import { VALIDATION_DEFAULTS, ValidationEditor } from "./ValidationEditor";
+import { AnswerKey, QUIZ_TYPES } from "./AnswerKey";
 
 type TypeInfo = { label: string; icon: LucideIcon };
 
@@ -86,6 +89,7 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
       it.grid = fresh.grid;
       it.file = fresh.file;
       delete it.validation;
+      if (it.quiz) it.quiz.correct = []; // ID opsi/jawaban lama tidak berlaku untuk tipe baru
     });
 
   const duplicate = () =>
@@ -108,6 +112,9 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
 
   const hasDescription = item.description !== undefined;
   const validationDefault = VALIDATION_DEFAULTS[item.type];
+  const quizable = !!doc?.settings.isQuiz && QUIZ_TYPES.includes(item.type);
+  const [keyMode, setKeyMode] = useState(false);
+  const showKey = active && quizable && keyMode;
 
   return (
     <div
@@ -152,6 +159,7 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
           <p className={`whitespace-pre-wrap break-words ${item.type === "title" ? "text-xl" : "text-base"} ${item.title ? "" : "text-[var(--muted)]"}`}>
             {item.title || (question ? "Pertanyaan" : DISPLAY_LABELS[item.type])}
             {question && item.required && <span className="text-[var(--danger)]"> *</span>}
+            {quizable && item.quiz && <span className="float-right text-sm text-[var(--muted)]">{item.quiz.points} poin</span>}
           </p>
         )}
 
@@ -169,13 +177,29 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
         )}
 
         <div className="mt-4">
-          <Body item={item} edit={edit} sections={doc?.schema.sections ?? []} active={active} />
+          {showKey ? (
+            <AnswerKey item={item} edit={edit} />
+          ) : (
+            <Body item={item} edit={edit} sections={doc?.schema.sections ?? []} active={active} />
+          )}
         </div>
-        {active && item.validation && <ValidationEditor key={`${item.id}-${item.type}`} item={item} edit={edit} />}
+        {active && !showKey && item.validation && <ValidationEditor key={`${item.id}-${item.type}`} item={item} edit={edit} />}
       </div>
 
       {active && (
         <div className="mx-4 flex flex-wrap items-center justify-end gap-1 border-t border-[var(--line)] py-2 sm:mx-6" onClick={(e) => e.stopPropagation()}>
+          {quizable && (
+            <button className="btn btn-text mr-auto px-2 text-[#1a73e8]" onClick={() => setKeyMode(!keyMode)}>
+              {showKey ? (
+                "Selesai"
+              ) : (
+                <>
+                  <ClipboardCheck size={18} /> Kunci jawaban
+                  <span className="text-[var(--muted)]">({item.quiz?.points ?? 0} poin)</span>
+                </>
+              )}
+            </button>
+          )}
           <button className="icon-btn" onClick={duplicate} aria-label="Duplikat" title="Duplikat">
             <Copy size={20} />
           </button>

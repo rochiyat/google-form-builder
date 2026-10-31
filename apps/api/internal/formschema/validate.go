@@ -138,16 +138,21 @@ type Result struct {
 	Answers  Answers // hanya jawaban dari section yang benar-benar dilalui
 	Score    int
 	MaxScore int
+	// Points: poin otomatis per pertanyaan kuis yang dijawab (0 = salah atau menunggu dinilai manual).
+	Points map[string]int
 }
 
 // ValidateSubmission memvalidasi jawaban terhadap skema versi yang dipublikasikan.
 func ValidateSubmission(f Form, answers Answers) (Result, FieldErrors) {
-	res := Result{Answers: Answers{}}
+	res := Result{Answers: Answers{}, Points: map[string]int{}}
 	errs := FieldErrors{}
 	for _, si := range VisitedSections(f, answers) {
 		for _, it := range f.Sections[si].Items {
 			if !it.Type.IsQuestion() {
 				continue
+			}
+			if it.Quiz != nil {
+				res.MaxScore += it.Quiz.Points // pertanyaan kosong tetap dihitung di nilai maksimum
 			}
 			a, ok := answers[it.ID]
 			if !ok || isEmpty(a) {
@@ -162,10 +167,12 @@ func ValidateSubmission(f Form, answers Answers) (Result, FieldErrors) {
 			}
 			res.Answers[it.ID] = a
 			if it.Quiz != nil {
-				res.MaxScore += it.Quiz.Points
+				p := 0
 				if isCorrect(it, a) {
-					res.Score += it.Quiz.Points
+					p = it.Quiz.Points
 				}
+				res.Points[it.ID] = p
+				res.Score += p
 			}
 		}
 	}

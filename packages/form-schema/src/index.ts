@@ -106,6 +106,8 @@ export interface FormSettings {
   confirmationMessage: string;
   /** Email ringkasan respons baru ke pemilik form (dikirim worker). */
   notifyOnResponse?: boolean;
+  /** "manual" = skor kuis dirilis pemilik setelah ditinjau; default langsung setelah submit. */
+  releaseScore?: "immediate" | "manual";
 }
 
 export interface FormTheme {
@@ -262,4 +264,85 @@ export function validationMessage(item: Item, a: Answer): string {
         return msg("URL tidak valid");
       }
   }
+}
+
+// ---------- link isian otomatis ----------
+// Format: ?p.<idPertanyaan>=<nilai>. Pilihan memakai label opsi (mudah dibaca & diedit manual),
+// diulang untuk kotak centang; "Lainnya" memakai p.<id>.other; petak memakai p.<id>.<idBaris>=<label kolom>.
+
+const PREFILL = "p.";
+
+export function prefillParams(schema: FormSchema, answers: Answers): URLSearchParams {
+  const out = new URLSearchParams();
+  for (const it of schema.sections.flatMap((s) => s.items)) {
+    const a = answers[it.id];
+    if (!a || !isQuestion(it.type) || it.type === "file_upload") continue;
+    const key = PREFILL + it.id;
+    if (a.text) out.append(key, a.text);
+    if (a.number !== undefined) out.append(key, String(a.number));
+    for (const c of a.choices ?? []) {
+      if (c === OTHER) out.append(`${key}.other`, a.other ?? "");
+      else {
+        const label = it.options?.find((o) => o.id === c)?.label;
+        if (label !== undefined) out.append(key, label);
+      }
+    }
+    for (const [row, cols] of Object.entries(a.grid ?? {})) {
+      for (const c of cols) {
+        const label = it.grid?.columns.find((o) => o.id === c)?.label;
+        if (label !== undefined) out.append(`${key}.${row}`, label);
+      }
+    }
+  }
+  return out;
+}
+
+/** Kebalikan prefillParams; nilai yang tidak cocok dengan skema diabaikan. */
+export function answersFromParams(schema: FormSchema, params: URLSearchParams): Answers {
+  const out: Answers = {};
+  for (const it of schema.sections.flatMap((s) => s.items)) {
+    const key = PREFILL + it.id;
+    const vals = params.getAll(key);
+    let a: Answer | undefined;
+    switch (it.type) {
+      case "short_answer":
+      case "paragraph":
+      case "date":
+      case "time":
+        if (vals[0]) a = { text: vals[0] };
+        break;
+      case "linear_scale":
+      case "rating": {
+        const n = Number(vals[0]);
+        const min = it.type === "rating" ? 1 : (it.scale?.min ?? 1);
+        if (vals[0] && Number.isInteger(n) && n >= min && n <= (it.scale?.max ?? 5)) a = { number: n };
+        break;
+      }
+      case "multiple_choice":
+      case "dropdown":
+      case "checkboxes": {
+        const ids = vals.map((v) => it.options?.find((o) => o.label === v)?.id).filter((x): x is string => !!x);
+        const other = params.get(`${key}.other`);
+        if (other !== null && it.hasOther && it.type !== "dropdown") ids.push(OTHER);
+        const choices = it.type === "checkboxes" ? [...new Set(ids)] : ids.slice(0, 1);
+        if (choices.length) a = { choices, ...(choices.includes(OTHER) ? { other: other ?? "" } : {}) };
+        break;
+      }
+      case "mc_grid":
+      case "checkbox_grid": {
+        const grid: Record<string, string[]> = {};
+        for (const row of it.grid?.rows ?? []) {
+          const cols = params
+            .getAll(`${key}.${row.id}`)
+            .map((v) => it.grid?.columns.find((c) => c.label === v)?.id)
+            .filter((x): x is string => !!x);
+          if (cols.length) grid[row.id] = it.type === "mc_grid" ? cols.slice(0, 1) : [...new Set(cols)];
+        }
+        if (Object.keys(grid).length) a = { grid };
+        break;
+      }
+    }
+    if (a) out[it.id] = a;
+  }
+  return out;
 }

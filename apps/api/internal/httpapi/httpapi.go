@@ -99,6 +99,12 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 	forms.Post("/:id/exports", s.rateLimit(10, minute, byUser("export")), s.createExport)
 	forms.Get("/:id/exports/:export", s.getExport)
 	forms.Get("/:id/exports/:export/file", s.downloadExport)
+	forms.Patch("/:id/responses/:response/grades", s.setGrades)
+	forms.Post("/:id/scores/release", s.releaseScores)
+	forms.Get("/:id/collaborators", s.listCollaborators)
+	forms.Post("/:id/collaborators", s.rateLimit(30, minute, byUser("share")), s.addCollaborator)
+	forms.Patch("/:id/collaborators/:user", s.updateCollaborator)
+	forms.Delete("/:id/collaborators/:user", s.removeCollaborator)
 
 	// Endpoint publik untuk responden.
 	pub := api.Group("/public")
@@ -114,6 +120,9 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 		s.rateLimit(100, hour, s.byIP("upload")),
 		s.createUpload)
 	pub.Get("/assets/:form/:name", s.serveAsset)
+	editLimit := s.rateLimit(30, minute, s.byIPAndSlug("edit"))
+	pub.Post("/forms/:slug/responses/:response/load", editLimit, s.loadResponseForEdit)
+	pub.Put("/forms/:slug/responses/:response", editLimit, s.updateResponse)
 
 	return app
 }
@@ -142,10 +151,11 @@ func (s *Server) listForms(c *fiber.Ctx) error {
 }
 
 type createFormReq struct {
-	Title    string               `json:"title"`
-	Schema   *formschema.Form     `json:"schema"`
-	Settings *formschema.Settings `json:"settings"`
-	Theme    json.RawMessage      `json:"theme"`
+	Title       string               `json:"title"`
+	Description string               `json:"description"`
+	Schema      *formschema.Form     `json:"schema"`
+	Settings    *formschema.Settings `json:"settings"`
+	Theme       json.RawMessage      `json:"theme"`
 }
 
 func (s *Server) createForm(c *fiber.Ctx) error {
@@ -168,7 +178,7 @@ func (s *Server) createForm(c *fiber.Ctx) error {
 	if len(req.Theme) == 0 {
 		req.Theme = json.RawMessage(`{"color":"#673ab7","background":"#f0ebf8","font":"sans"}`)
 	}
-	id, err := s.store.CreateForm(c.UserContext(), userID(c), req.Title, *req.Schema, *req.Settings, req.Theme)
+	id, err := s.store.CreateForm(c.UserContext(), userID(c), req.Title, req.Description, *req.Schema, *req.Settings, req.Theme)
 	if err != nil {
 		return err
 	}
@@ -357,12 +367,9 @@ func (s *Server) submitResponse(c *fiber.Ctx) error {
 		return err
 	}
 	s.afterSubmit(c.UserContext(), p, id)
-	out := fiber.Map{"id": id, "message": p.Settings.ConfirmationMessage}
+	out := submitResult(p, id, res)
 	if p.Settings.AllowEditAfterSubmit {
 		out["editToken"] = token
-	}
-	if p.Settings.IsQuiz {
-		out["score"], out["maxScore"] = res.Score, res.MaxScore
 	}
 	return c.Status(fiber.StatusCreated).JSON(out)
 }
@@ -390,6 +397,14 @@ func (s *Server) errorHandler(c *fiber.Ctx, err error) error {
 		return c.Status(code).JSON(fiber.Map{"error": msg, "captcha": true})
 	case errors.Is(err, store.ErrAlreadyResponded):
 		code, msg = fiber.StatusConflict, "Anda sudah mengisi form ini"
+	case errors.Is(err, store.ErrInvalid):
+		code, msg = fiber.StatusBadRequest, "permintaan tidak valid"
+	case errors.Is(err, store.ErrBadToken):
+		code, msg = fiber.StatusForbidden, "Link edit respons tidak valid"
+	case errors.As(err, new(*store.GradeError)):
+		var ge *store.GradeError
+		errors.As(err, &ge)
+		return validationError(c, formschema.FieldErrors{ge.QuestionID: ge.Msg})
 	default:
 		slog.Error("request failed", "path", c.Path(), "err", err, "rid", c.Locals("requestid"))
 	}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlert, FileText, LoaderCircle, Star, Upload, X } from "lucide-react";
+import { CircleAlert, FileText, Link2, LoaderCircle, Pencil, Star, Upload, X } from "lucide-react";
 import {
   OTHER,
   isQuestion,
@@ -18,11 +18,23 @@ import { ConfirmDialog } from "@/components/ui/Dialog";
 import { HeaderImage } from "@/components/ui/HeaderImage";
 import { Turnstile, type TurnstileHandle } from "./Turnstile";
 
-type Result = { message: string; score?: number; maxScore?: number };
+type Result = { id: string; message: string; score?: number; maxScore?: number; scorePending?: boolean; editToken?: string };
 
-export function FormRenderer({ slug, form }: { slug: string; form: PublicForm }) {
+type Props = {
+  slug: string;
+  form: PublicForm;
+  /** Jawaban awal dari link isian otomatis atau respons yang sedang diedit. */
+  initialAnswers?: Answers;
+  /** Mode "link isian otomatis" (editor): tanpa validasi wajib/kirim; tombol akhir memanggil fungsi ini. */
+  onPrefill?: (answers: Answers) => void;
+  /** Mode edit respons yang sudah dikirim (token dari link edit). */
+  edit?: { responseId: string; token: string };
+};
+
+export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Props) {
   const { schema, settings, theme } = form;
-  const [answers, setAnswers] = useState<Answers>({});
+  const prefilling = !!onPrefill;
+  const [answers, setAnswers] = useState<Answers>(initialAnswers ?? {});
   const [email, setEmail] = useState("");
   const [current, setCurrent] = useState(0);
   const [history, setHistory] = useState<number[]>([]);
@@ -32,7 +44,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
   const [confirmClear, setConfirmClear] = useState(false);
   // undefined = belum dicek, null = tidak login.
   const [me, setMe] = useState<User | null | undefined>(undefined);
-  const needsLogin = settings.limitOneResponse;
+  const needsLogin = settings.limitOneResponse && !prefilling && !edit;
   const [captcha, setCaptcha] = useState<string | null>(null);
   const captchaRef = useRef<TurnstileHandle>(null);
 
@@ -50,7 +62,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
     else if (errors[item.id]) setErrors(({ [item.id]: _, ...rest }) => rest);
   };
 
-  if (!settings.acceptingResponses) {
+  if (!settings.acceptingResponses && !prefilling) {
     return (
       <Shell theme={theme}>
         <TitleCard title={form.title}>
@@ -83,9 +95,13 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
               Skor: {result.score} / {result.maxScore}
             </p>
           )}
-          <button className="mt-5 block text-sm text-[#1a73e8] underline-offset-2 hover:underline" onClick={() => location.reload()}>
+          {result.scorePending && (
+            <p className="mt-4 text-sm text-[var(--muted)]">Nilai Anda akan dikirim lewat email setelah ditinjau pemilik formulir.</p>
+          )}
+          {result.editToken && <EditLink slug={slug} responseId={result.id} token={result.editToken} />}
+          <a className="mt-5 block w-fit text-sm text-[#1a73e8] underline-offset-2 hover:underline" href={`/f/${encodeURIComponent(slug)}`}>
             Kirim respons lain
-          </button>
+          </a>
         </TitleCard>
       </Shell>
     );
@@ -93,6 +109,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
 
   // Validasi ringan di client agar responden cepat tahu; server tetap validasi ulang penuh.
   function checkSection(): boolean {
+    if (prefilling) return true; // link isian otomatis boleh berisi sebagian jawaban
     const errs: Record<string, string> = {};
     for (const it of section.items) {
       if (!isQuestion(it.type)) continue;
@@ -105,7 +122,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
       const msg = validationMessage(it, a);
       if (msg) errs[it.id] = msg;
     }
-    if (current === 0 && settings.collectEmail && !me && !email.includes("@")) errs._email = "Email wajib diisi";
+    if (askEmail && !email.includes("@")) errs._email = "Email wajib diisi";
     setErrors(errs);
     const first = Object.keys(errs)[0];
     if (first) document.getElementById(`q-${first}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -115,7 +132,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
   function next() {
     if (!checkSection()) return;
     const n = nextSectionIndex(schema, current, answers);
-    if (n === -1) return submit();
+    if (n === -1) return onPrefill ? onPrefill(answers) : submit();
     setHistory((h) => [...h, current]);
     setCurrent(n);
     window.scrollTo({ top: 0 });
@@ -137,16 +154,25 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
   }
 
   async function submit() {
-    if (form.captchaSiteKey && !captcha) {
+    if (needsCaptcha && !captcha) {
       setErrors({ _form: "Selesaikan verifikasi anti-spam di atas tombol Kirim." });
       return;
     }
     setSubmitting(true);
     try {
-      const r = await api<Result>(`/public/forms/${encodeURIComponent(slug)}/responses`, {
-        method: "POST",
-        body: JSON.stringify({ versionId: form.versionId, email, answers, captchaToken: captcha ?? "" }),
-      });
+      const base = `/public/forms/${encodeURIComponent(slug)}/responses`;
+      const r = edit
+        ? {
+            ...(await api<Result>(`${base}/${edit.responseId}`, {
+              method: "PUT",
+              body: JSON.stringify({ token: edit.token, versionId: form.versionId, answers }),
+            })),
+            editToken: edit.token, // token lama tetap berlaku
+          }
+        : await api<Result>(base, {
+            method: "POST",
+            body: JSON.stringify({ versionId: form.versionId, email, answers, captchaToken: captcha ?? "" }),
+          });
       setResult(r);
       window.scrollTo({ top: 0 });
     } catch (e) {
@@ -166,12 +192,19 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
     }
   }
 
+  const askEmail = current === 0 && settings.collectEmail && !me && !prefilling && !edit;
+  const needsCaptcha = !!form.captchaSiteKey && !prefilling && !edit;
   const multiPage = schema.sections.length > 1;
   const progress = Math.round(((history.length + 1) / schema.sections.length) * 100);
   const intro = current === 0 ? form.description : section.description;
 
   return (
     <Shell theme={theme}>
+      {edit && (
+        <p className="flex items-center gap-2 rounded-lg bg-white px-4 py-3 text-sm shadow-sm">
+          <Pencil size={16} className="text-[var(--brand)]" /> Anda sedang mengedit respons yang sudah dikirim.
+        </p>
+      )}
       <TitleCard title={current === 0 ? form.title : section.title || form.title}>
         {intro && <p className="mt-3 whitespace-pre-line text-sm leading-relaxed">{intro}</p>}
         {me && (
@@ -185,7 +218,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
         </p>
       </TitleCard>
 
-      {current === 0 && settings.collectEmail && !me && (
+      {askEmail && (
         <QuestionShell id="_email" error={errors._email}>
           <label htmlFor="email-input" className="block text-base">
             Email <span className="text-[var(--danger)]">*</span>
@@ -210,14 +243,14 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
               </legend>
               {it.description && <p className="mb-2 whitespace-pre-line text-sm text-[var(--muted)]">{it.description}</p>}
               <div className="mt-4">
-                <QuestionInput slug={slug} item={it} value={answers[it.id]} onChange={(a) => setAnswer(it, a)} />
+                <QuestionInput slug={slug} item={it} value={answers[it.id]} onChange={(a) => setAnswer(it, a)} prefilling={prefilling} />
               </div>
             </fieldset>
           </QuestionShell>
         ),
       )}
 
-      {isLast && form.captchaSiteKey && (
+      {isLast && needsCaptcha && form.captchaSiteKey && (
         <Turnstile
           ref={captchaRef}
           siteKey={form.captchaSiteKey}
@@ -240,7 +273,7 @@ export function FormRenderer({ slug, form }: { slug: string; form: PublicForm })
             </button>
           )}
           <button className="btn btn-primary" onClick={next} disabled={submitting}>
-            {isLast ? (submitting ? "Mengirim…" : "Kirim") : "Berikutnya"}
+            {!isLast ? "Berikutnya" : prefilling ? "Dapatkan link" : submitting ? "Mengirim…" : edit ? "Simpan perubahan" : "Kirim"}
           </button>
           <button className="btn btn-text ml-auto sm:hidden" onClick={() => setConfirmClear(true)}>
             Kosongkan
@@ -321,9 +354,9 @@ const choiceInput = "h-5 w-5 shrink-0 cursor-pointer accent-[var(--brand)]";
 const isBlank = (a: Answer) =>
   !a.text?.trim() && a.number === undefined && !a.choices?.length && !Object.keys(a.grid ?? {}).length && !a.files?.length;
 
-type InputProps = { slug: string; item: Item; value?: Answer; onChange: (a: Answer) => void };
+type InputProps = { slug: string; item: Item; value?: Answer; onChange: (a: Answer) => void; prefilling?: boolean };
 
-function QuestionInput({ slug, item, value, onChange }: InputProps) {
+function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) {
   const choices = value?.choices ?? [];
   switch (item.type) {
     case "short_answer": {
@@ -472,7 +505,11 @@ function QuestionInput({ slug, item, value, onChange }: InputProps) {
     case "time":
       return <input type="time" className="field w-full sm:w-40" aria-label={item.title} value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
     case "file_upload":
-      return <FileInput slug={slug} item={item} value={value} onChange={onChange} />;
+      return prefilling ? (
+        <p className="text-sm text-[var(--muted)]">Upload file tidak bisa diisi otomatis.</p>
+      ) : (
+        <FileInput slug={slug} item={item} value={value} onChange={onChange} />
+      );
     case "image":
       // eslint-disable-next-line @next/next/no-img-element
       return item.mediaUrl ? <img src={item.mediaUrl} alt={item.title} className="max-w-full rounded" /> : null;
@@ -551,6 +588,32 @@ function FileInput({ slug, item, value, onChange }: InputProps) {
         Maks. {maxFiles} file, {maxMb} MB per file.
       </p>
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}
+
+/** Link untuk mengedit respons. Token ada di fragmen (#t=) sehingga tidak terkirim ke server lewat URL. */
+function EditLink({ slug, responseId, token }: { slug: string; responseId: string; token: string }) {
+  const [copied, setCopied] = useState(false);
+  const url = `${location.origin}/f/${encodeURIComponent(slug)}/edit/${responseId}#t=${token}`;
+  return (
+    <div className="mt-5 rounded-md border border-[var(--line)] p-3 text-sm">
+      <a href={url} className="inline-flex items-center gap-2 font-medium text-[#1a73e8] hover:underline">
+        <Pencil size={16} /> Edit respons Anda
+      </a>
+      <p className="mt-1 text-xs text-[var(--muted)]">Simpan link ini. Siapa pun yang memilikinya dapat mengubah respons Anda.</p>
+      <button
+        type="button"
+        className="btn btn-text mt-1 h-8 px-2"
+        onClick={() =>
+          navigator.clipboard
+            ?.writeText(url)
+            .then(() => setCopied(true))
+            .catch(() => setCopied(false))
+        }
+      >
+        <Link2 size={16} /> {copied ? "Link disalin" : "Salin link edit"}
+      </button>
     </div>
   );
 }

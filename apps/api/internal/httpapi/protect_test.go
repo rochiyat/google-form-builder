@@ -110,7 +110,7 @@ func setupSubmit(t *testing.T, verifyURL string) (*fiber.App, string) {
 	schema := formschema.Form{Sections: []formschema.Section{{ID: "s1", Items: []formschema.Item{
 		{ID: "q1", Type: formschema.ShortAnswer, Title: "Nama", Required: true},
 	}}}}
-	id, err := st.CreateForm(ctx, owner, "Spam test", schema,
+	id, err := st.CreateForm(ctx, owner, "Spam test", "", schema,
 		formschema.Settings{AcceptingResponses: true}, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
