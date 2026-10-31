@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://formbuilder.local/schema/form.json",
+  "title": "FormSchema",
+  "type": "object",
+  "required": ["sections"],
+  "additionalProperties": false,
+  "properties": {
+    "sections": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/section" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+    "option": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "maxLength": 500 },
+        "goTo": { "type": "string" }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": ["id", "title", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "next": { "type": "string" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/item" } }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "type", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": {
+          "enum": [
+            "short_answer", "paragraph", "multiple_choice", "checkboxes", "dropdown",
+            "file_upload", "linear_scale", "rating", "mc_grid", "checkbox_grid",
+            "date", "time", "title", "image", "video"
+          ]
+        },
+        "title": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "required": { "type": "boolean" },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/option" } },
+        "hasOther": { "type": "boolean" },
+        "shuffle": { "type": "boolean" },
+        "validation": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["number", "length", "regex", "email", "url", "count"] },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "integer": { "type": "boolean" },
+            "pattern": { "type": "string" },
+            "message": { "type": "string" }
+          }
+        },
+        "scale": {
+          "type": "object",
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 0, "maximum": 1 },
+            "max": { "type": "integer", "minimum": 2, "maximum": 10 },
+            "minLabel": { "type": "string" },
+            "maxLabel": { "type": "string" }
+          }
+        },
+        "grid": {
+          "type": "object",
+          "required": ["rows", "columns"],
+          "properties": {
+            "rows": { "type": "array", "items": { "$ref": "#/$defs/option" } },
+            "columns": { "type": "array", "items": { "$ref": "#/$defs/option" } }
+          }
+        },
+        "quiz": {
+          "type": "object",
+          "required": ["points", "correct"],
+          "properties": {
+            "points": { "type": "integer", "minimum": 0 },
+            "correct": { "type": "array", "items": { "type": "string" } },
+            "feedbackCorrect": { "type": "string" },
+            "feedbackIncorrect": { "type": "string" }
+          }
+        },
+        "mediaUrl": { "type": "string", "format": "uri" },
+        "file": {
+          "type": "object",
+          "required": ["maxFiles", "maxSizeMb"],
+          "properties": {
+            "maxFiles": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "maxSizeMb": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "accept": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

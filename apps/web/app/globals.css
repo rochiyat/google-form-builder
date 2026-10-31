@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-roboto), "Segoe UI", Arial, sans-serif;
+}
+
+:root {
+  /* Warna tema form; halaman form menimpanya dengan warna pilihan pemilik. */
+  --brand: #673ab7;
+  --brand-bg: #f0ebf8;
+  /* Penanda kartu aktif di editor. */
+  --focus: #4285f4;
+  --text: #202124;
+  --muted: #5f6368;
+  --line: #dadce0;
+  --danger: #d93025;
+}
+
+body {
+  background: var(--brand-bg);
+  color: var(--text);
+}
+
+@layer components {
+  .card {
+    @apply rounded-lg border border-[var(--line)] bg-white p-4 sm:p-6;
+  }
+
+  .field {
+    @apply w-full border-0 border-b border-[var(--line)] bg-transparent px-0 py-1.5 outline-none transition-colors hover:border-gray-400 focus:border-b-2 focus:border-[var(--brand)] focus:pb-[5px];
+  }
+
+  .select {
+    @apply rounded border border-[var(--line)] bg-white px-3 py-2 text-sm outline-none transition hover:border-gray-400 focus:border-[var(--brand)];
+  }
+
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded px-4 text-sm font-medium tracking-wide whitespace-nowrap transition disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply bg-[var(--brand)] text-white shadow-sm hover:shadow-md hover:brightness-110;
+  }
+
+  .btn-text {
+    @apply text-[var(--brand)] hover:bg-[color-mix(in_srgb,var(--brand)_8%,transparent)];
+  }
+
+  .btn-outline {
+    @apply border border-[var(--line)] bg-white text-[var(--brand)] hover:bg-[color-mix(in_srgb,var(--brand)_4%,white)];
+  }
+
+  .btn-ghost {
+    @apply text-[var(--muted)] hover:bg-black/5;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition hover:bg-black/5 focus-visible:bg-black/10 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40;
+  }
+
+  .menu {
+    @apply z-30 min-w-48 rounded-md border border-[var(--line)] bg-white py-2 text-sm shadow-lg;
+  }
+
+  .menu-item {
+    @apply flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-black/5 focus-visible:bg-black/5 focus-visible:outline-none;
+  }
+}

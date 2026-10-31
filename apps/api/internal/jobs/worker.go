@@ -1,0 +1,127 @@
+package jobs
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+
+	"github.com/hibiken/asynq"
+
+	"github.com/azfirazka/formbuilder/api/internal/blob"
+	"github.com/azfirazka/formbuilder/api/internal/mail"
+	"github.com/azfirazka/formbuilder/api/internal/store"
+)
+
+const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+type Worker struct {
+	Store     *store.Store
+	Blob      *blob.Store  // nil = export nonaktif
+	Mail      *mail.Mailer // nil = notifikasi nonaktif
+	WebOrigin string
+}
+
+func (w *Worker) Mux() *asynq.ServeMux {
+	mux := asynq.NewServeMux()
+	mux.HandleFunc(TypeAggregate, w.aggregate)
+	mux.HandleFunc(TypeNotify, w.notify)
+	mux.HandleFunc(TypeExport, w.export)
+	return mux
+}
+
+func decode[T any](t *asynq.Task) (T, error) {
+	var p T
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return p, fmt.Errorf("payload %s: %v: %w", t.Type(), err, asynq.SkipRetry)
+	}
+	return p, nil
+}
+
+func (w *Worker) aggregate(ctx context.Context, t *asynq.Task) error {
+	p, err := decode[aggregatePayload](t)
+	if err != nil {
+		return err
+	}
+	return w.Store.Aggregate(ctx, p.ResponseID)
+}
+
+func (w *Worker) notify(ctx context.Context, t *asynq.Task) error {
+	p, err := decode[notifyPayload](t)
+	if err != nil {
+		return err
+	}
+	d, err := w.Store.PendingDigest(ctx, p.FormID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // form sudah dihapus
+	}
+	if err != nil {
+		return err
+	}
+	if !d.Enabled || d.Count == 0 {
+		return w.Store.MarkNotified(ctx, d.FormID, d.Until)
+	}
+	if w.Mail == nil {
+		slog.Warn("notifikasi dilewati: SMTP belum dikonfigurasi", "form", d.FormID)
+		return nil
+	}
+	link := fmt.Sprintf("%s/forms/%s/responses", w.WebOrigin, d.FormID)
+	subject := fmt.Sprintf("%d respons baru: %s", d.Count, d.Title)
+	if d.Count == 1 {
+		subject = "Respons baru: " + d.Title
+	}
+	// Isi jawaban sengaja tidak disertakan: email mudah diteruskan, data responden tetap di aplikasi.
+	err = w.Mail.Send(mail.Message{
+		To:      d.OwnerEmail,
+		Subject: subject,
+		Text:    fmt.Sprintf("Formulir \"%s\" menerima %d respons baru.\n\nLihat respons: %s\n", d.Title, d.Count, link),
+		HTML: fmt.Sprintf(`<div style="font-family:Roboto,Arial,sans-serif;color:#202124">
+<p>Formulir <b>%s</b> menerima %d respons baru.</p>
+<p><a href="%s" style="display:inline-block;background:#673ab7;color:#fff;padding:10px 20px;border-radius:4px;text-decoration:none">Lihat respons</a></p>
+<p style="color:#5f6368;font-size:12px">Matikan notifikasi ini di tab Setelan formulir.</p></div>`,
+			html.EscapeString(d.Title), d.Count, html.EscapeString(link)),
+	})
+	if err != nil {
+		return fmt.Errorf("kirim email: %w", err)
+	}
+	return w.Store.MarkNotified(ctx, d.FormID, d.Until)
+}
+
+func (w *Worker) export(ctx context.Context, t *asynq.Task) error {
+	p, err := decode[exportPayload](t)
+	if err != nil {
+		return err
+	}
+	e, err := w.Store.GetExport(ctx, "", p.ExportID, "")
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if e.Status != "pending" {
+		return nil
+	}
+	if w.Blob == nil {
+		_ = w.Store.FailExport(ctx, e.ID, "storage belum dikonfigurasi")
+		return asynq.SkipRetry
+	}
+	var buf bytes.Buffer
+	rows, err := buildXLSX(ctx, w.Store, e.FormID, &buf)
+	if err == nil {
+		key := fmt.Sprintf("exports/%s/%s.xlsx", e.FormID, e.ID)
+		if err = w.Blob.Put(ctx, key, &buf, int64(buf.Len()), xlsxType); err == nil {
+			return w.Store.FinishExport(ctx, e.ID, key, rows)
+		}
+	}
+	// Tandai gagal hanya pada percobaan terakhir; sebelum itu biarkan Asynq mencoba ulang.
+	retry, _ := asynq.GetRetryCount(ctx)
+	max, _ := asynq.GetMaxRetry(ctx)
+	if retry >= max {
+		_ = w.Store.FailExport(context.WithoutCancel(ctx), e.ID, "export gagal, coba lagi")
+	}
+	return err
+}

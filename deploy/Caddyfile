@@ -1,0 +1,35 @@
+# Edge proxy: satu-satunya pintu masuk dari internet.
+# - /api/*  -> API Go langsung (tidak lewat Next.js)
+# - /formbuilder/* -> Garage (bucket storage); presigned URL dari API menunjuk ke sini
+# - lainnya -> Next.js
+# Caddy MENIMPA X-Forwarded-For dengan IP klien asli (header kiriman klien diabaikan),
+# sehingga rate limit di API tidak bisa diakali dengan IP palsu.
+# Bila Caddy berada di belakang Cloudflare (proxy oranye), tambahkan di blok global:
+#   servers { trusted_proxies static <rentang IP Cloudflare> ; client_ip_headers CF-Connecting-IP }
+
+{$SITE_ADDRESS:http://localhost} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM:api:8080}
+	}
+
+	# Host asli diteruskan apa adanya: tanda tangan presigned URL memuat host.
+	handle /formbuilder/* {
+		request_body {
+			max_size 101MB
+		}
+		reverse_proxy {$S3_UPSTREAM:garage:3900}
+	}
+
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:web:3000}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+}

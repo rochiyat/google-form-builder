@@ -1,0 +1,85 @@
+// Worker memproses antrean Asynq: agregasi ringkasan, email notifikasi, export XLSX.
+// Jalankan sebanyak yang dibutuhkan; semua instance berbagi antrean di Redis.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	_ "time/tzdata" // zona waktu (TZ) untuk kolom Waktu di XLSX, juga di image tanpa tzdata
+
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/azfirazka/formbuilder/api/internal/app"
+	"github.com/azfirazka/formbuilder/api/internal/config"
+	"github.com/azfirazka/formbuilder/api/internal/jobs"
+	"github.com/azfirazka/formbuilder/api/internal/store"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	cfg := config.Load()
+	fail := func(msg string, err error) {
+		slog.Error(msg, "err", err)
+		os.Exit(1)
+	}
+	if cfg.RedisURL == "" {
+		fail("config", errString("worker butuh REDIS_URL"))
+	}
+	ctx := context.Background()
+
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fail("db connect", err)
+	}
+	defer pool.Close()
+	opt, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		fail("REDIS_URL", err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+
+	files, err := app.Storage(ctx, cfg)
+	if err != nil {
+		fail("storage", err)
+	}
+	mailer, err := app.Mailer(cfg)
+	if err != nil {
+		fail("smtp", err)
+	}
+	if files == nil {
+		slog.Warn("S3_ENDPOINT kosong: export XLSX akan gagal.")
+	}
+	if mailer == nil {
+		slog.Warn("SMTP_HOST kosong: email notifikasi tidak dikirim.")
+	}
+
+	w := &jobs.Worker{Store: store.New(pool), Blob: files, Mail: mailer, WebOrigin: cfg.WebOrigin}
+	srv := asynq.NewServerFromRedisClient(rdb, asynq.Config{
+		Concurrency: 10,
+		Logger:      slogLogger{},
+		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, t *asynq.Task, err error) {
+			slog.Error("task gagal", "type", t.Type(), "err", err)
+		}),
+	})
+	slog.Info("worker berjalan")
+	if err := srv.Run(w.Mux()); err != nil { // berhenti rapi saat SIGTERM/SIGINT
+		fail("worker", err)
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+// slogLogger meneruskan log Asynq ke slog (JSON), sama dengan API.
+type slogLogger struct{}
+
+func (slogLogger) Debug(args ...any) {}
+func (slogLogger) Info(args ...any)  { slog.Info("asynq", "msg", args) }
+func (slogLogger) Warn(args ...any)  { slog.Warn("asynq", "msg", args) }
+func (slogLogger) Error(args ...any) { slog.Error("asynq", "msg", args) }
+func (slogLogger) Fatal(args ...any) { slog.Error("asynq", "msg", args); os.Exit(1) }

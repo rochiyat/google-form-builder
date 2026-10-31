@@ -1,0 +1,207 @@
+# Formbuilder
+
+Form builder setara Google Forms. Monorepo: **Next.js** (web) + **Go Fiber** (api) + **PostgreSQL**.
+Rencana lengkap ada di dokumen "Rencana Aplikasi Form Builder".
+
+```
+formbuilder/
+├─ apps/
+│  ├─ web/                    Next.js 15 (App Router) + Tailwind 4 + dnd-kit + Zustand
+│  │  ├─ app/forms/           dashboard
+│  │  ├─ app/forms/[id]/edit  editor (autosave, drag & drop, undo/redo, section, percabangan)
+│  │  ├─ app/forms/[id]/responses  ringkasan + individual + export CSV/XLSX
+│  │  └─ app/f/[slug]/        halaman publik (SSR)
+│  └─ api/                    Go 1.24 + Fiber v2 + pgx v5
+│     ├─ cmd/api/             entrypoint API
+│     ├─ cmd/worker/          worker antrean Asynq (ringkasan, email, export XLSX)
+│     ├─ internal/formschema/ tipe skema + validasi submission (+ unit test)
+│     ├─ internal/store/      akses PostgreSQL
+│     ├─ internal/httpapi/    router & handler
+│     ├─ internal/blob/       storage S3-compatible (presigned URL)
+│     ├─ internal/jobs/       tugas antrean + pembuat XLSX
+│     ├─ internal/mail/       pengirim email SMTP
+│     ├─ internal/migrate/    runner migrasi (format goose)
+│     └─ migrations/          SQL
+├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
+├─ deploy/Caddyfile           edge proxy: /api -> Go, lainnya -> Next.js
+├─ docker/garage/garage.toml  konfigurasi storage Garage
+└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, web
+```
+
+## Menjalankan
+
+**Semua lewat Docker:**
+
+```bash
+cp .env.example .env        # isi SESSION_SECRET (openssl rand -hex 32)
+docker compose up --build
+# buka http://localhost  (lewat Caddy; API & web tidak diekspos langsung)
+```
+
+**Mode development:**
+
+```bash
+docker compose up -d postgres
+
+# API (migrasi jalan otomatis saat start)
+cd apps/api
+cp .env.example .env        # isi SESSION_SECRET; AUTH_MODE=dev bila belum punya kredensial Google
+go mod tidy
+set -a; . ./.env; set +a; go run ./cmd/api
+# Worker (terminal lain; butuh REDIS_URL): set -a; . ./.env; set +a; go run ./cmd/worker
+
+# Web (terminal lain, dari root repo)
+pnpm install
+cp apps/web/.env.example apps/web/.env.local
+pnpm dev:web
+```
+
+Test: `pnpm test:api` (validasi & percabangan) dan `pnpm typecheck`.
+
+## Yang sudah jalan
+
+- Dashboard: buat, buka, hapus (soft delete) form.
+- Editor: 12 tipe pertanyaan + blok judul, opsi "Lainnya", drag & drop, duplikat, wajib diisi,
+  section dengan percabangan "go to section", setelan, warna tema, undo/redo, autosave dengan
+  optimistic locking (409 bila form diubah di tab lain).
+- Publish membuat `form_versions` baru; respons selalu merujuk versi yang diisi.
+- Halaman publik SSR: navigasi multi-section mengikuti percabangan, validasi client.
+- Server memvalidasi ulang: hanya section yang benar-benar dilalui yang dicek, jawaban dari
+  section yang dilewati dibuang, opsi/skala/grid/tanggal/regex/email diverifikasi, skor quiz dihitung.
+  Kunci jawaban quiz tidak pernah dikirim ke browser responden.
+- Respons: ringkasan per pertanyaan dari `question_stats`, tabel individual, export CSV dan Excel (XLSX).
+- Gambar header formulir (menu Tema), upload gambar untuk item gambar, dan pertanyaan "Upload file"
+  (batas jumlah, ukuran, dan jenis file). Lihat [Storage](#storage).
+- Validasi respons (menu ⋮ kartu pertanyaan): angka (rentang/bilangan bulat), email, URL, panjang
+  teks, regex untuk jawaban singkat/paragraf, dan jumlah pilihan untuk kotak centang. Responden melihat
+  error saat mengetik (`validationMessage` di `packages/form-schema`); server tetap memvalidasi ulang.
+- Notifikasi email ke pemilik saat ada respons baru (tab Setelan). Lihat [Worker](#worker).
+
+## Kontrak skema
+
+`packages/form-schema/schema.json` adalah sumber kebenaran. Padanannya:
+`packages/form-schema/src/index.ts` (TS) dan `apps/api/internal/formschema/types.go` (Go).
+Fungsi percabangan `nextSectionIndex` (TS) dan `NextSection` (Go) **harus identik**.
+Langkah berikutnya: bangkitkan tipe TS dan struct Go dari `schema.json` di CI (mis. `quicktype`).
+
+## Login
+
+Login memakai **Google OAuth** (authorization code + PKCE). Setelah login, API membuat sesi di
+tabel `sessions` (yang disimpan hanya hash SHA-256 token) dan memasang cookie `fb_session`
+(HttpOnly, SameSite=Lax, Secure di HTTPS, berlaku 30 hari, diperpanjang otomatis saat aktif).
+Browser memanggil `/api/*` di origin web yang sama; Next.js meneruskannya ke API Go, jadi cookie
+bersifat first-party dan tidak perlu CORS. Request yang mengubah data dari origin lain ditolak (CSRF).
+
+**Menyiapkan Google OAuth:**
+
+1. Google Cloud Console → APIs & Services → OAuth consent screen: isi nama aplikasi, scope `openid`, `email`, `profile`.
+2. Credentials → Create credentials → OAuth client ID → tipe *Web application*.
+3. Authorized redirect URI: `<WEB_ORIGIN>/api/auth/google/callback`
+   (lokal via Docker: `http://localhost/api/auth/google/callback`; via `next dev`: `http://localhost:3000/api/auth/google/callback`).
+4. Isi `.env`: `AUTH_MODE=google`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` (`openssl rand -hex 32`).
+
+**Mode dev** (`AUTH_MODE=dev`): halaman login menampilkan kolom email dan siapa pun bisa masuk sebagai
+email apa pun, tanpa Google. Hanya untuk lokal; API menolak mode ini bila `WEB_ORIGIN` memakai https.
+
+Aturan akses: form hanya bisa dibaca/diedit pemiliknya (atau kolaborator di `form_permissions`).
+Halaman publik `/f/:slug` tidak perlu login, kecuali form memakai setelan "Batasi 1 respons per user".
+
+Test integrasi (provider Google & Turnstile palsu, PostgreSQL & Redis sungguhan):
+`TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... go test ./...`
+
+## Anti-spam
+
+**Rate limit (Redis, berlaku untuk semua instance API):**
+
+| Endpoint | Batas | Kunci |
+| --- | --- | --- |
+| Submit respons | 10 / menit | IP + form |
+| Submit respons | 60 / jam | IP |
+| Login (Google / dev) | 20 / menit | IP |
+| API editor | 300 / menit | user |
+
+Melewati batas = HTTP 429 + header `Retry-After`. Bila Redis gangguan, request tetap dilayani
+(fail-open) dan error dicatat, supaya form tidak ikut mati. Atur angka di `internal/httpapi/httpapi.go`.
+
+**Cloudflare Turnstile** di setiap submit: token diverifikasi server ke Cloudflare (sekali pakai) dan
+widget di-reset setelah submit gagal. Bila Cloudflare tak terjangkau, submit ditolak 503 (fail-closed).
+Kunci dibuat di dash.cloudflare.com → Turnstile → Add site, lalu isi `TURNSTILE_SITE_KEY` dan
+`TURNSTILE_SECRET_KEY`.
+
+**IP klien:** rate limit hanya seaman IP yang dipakai. API membaca `X-Forwarded-For` **hanya** dari
+`TRUSTED_PROXIES` (default Docker: IP Caddy) dan mengambil IP tidak tepercaya paling kanan. Caddy
+menimpa header itu dengan IP asli, jadi IP palsu dari klien diabaikan. Jangan ekspos port API/web
+langsung ke internet. Next.js sendiri **tidak** menambahkan IP klien, sehingga di mode `next dev`
+(tanpa Caddy) semua request terlihat dari satu IP; itu wajar untuk lokal saja.
+
+Bila Caddy ditaruh di belakang Cloudflare proxy, set `trusted_proxies` + `client_ip_headers CF-Connecting-IP`
+di Caddyfile (lihat komentar di file).
+
+**Produksi** (`WEB_ORIGIN` https) API menolak start bila `REDIS_URL` atau kunci Turnstile kosong.
+
+## Storage
+
+Gambar dan file jawaban disimpan di storage S3-compatible. Docker memakai
+[Garage](https://garagehq.deuxfleurs.fr/); MinIO, AWS S3, atau Cloudflare R2 juga bisa (atur `S3_*`).
+Image Docker MinIO tidak lagi dirilis publik, jadi Garage dipakai sebagai default.
+
+Alur upload: browser meminta presigned URL ke API, lalu `PUT` langsung ke storage. `Content-Type`
+dan `Content-Length` ikut ditandatangani, jadi file yang lebih besar dari yang dideklarasikan ditolak
+storage. Saat submit, API memeriksa setiap file benar-benar ada di folder form itu
+(`responses/<form>/…`) dan mencatatnya di `response_files`. Bucket tetap privat: gambar publik dan
+unduhan file jawaban dilayani lewat redirect ke presigned GET (unduhan hanya untuk pemilik/kolaborator).
+
+| Endpoint | Batas | Kunci |
+| --- | --- | --- |
+| Upload file responden | 20 / menit | IP + form |
+| Upload file responden | 100 / jam | IP |
+
+Inisialisasi Garage sekali (Docker):
+
+```bash
+docker compose up -d garage
+G="docker compose exec garage /garage"
+$G status                                   # salin ID node
+$G layout assign -z dc1 -c 10G <ID-node>
+$G layout apply --version 1
+$G bucket create formbuilder
+$G key create formbuilder-api               # salin Key ID & Secret ke .env (S3_ACCESS_KEY, S3_SECRET_KEY)
+$G bucket allow --read --write --owner formbuilder --key formbuilder-api
+# lalu isi S3_ENDPOINT=garage:3900 di .env dan jalankan ulang: docker compose up -d
+```
+
+Caddy meneruskan `/formbuilder/*` ke Garage, sehingga presigned URL memakai origin yang sama dengan
+web (`S3_PUBLIC_URL` = `WEB_ORIGIN`). Untuk development tanpa Caddy, jalankan Garage dengan port
+lokal dan set `S3_PUBLIC_URL` ke alamat itu; API memasang aturan CORS bucket untuk `WEB_ORIGIN` saat start.
+
+File yatim (diunggah lalu formulir tidak jadi dikirim) belum dibersihkan otomatis; pasang lifecycle
+rule pada prefix `responses/` di storage bila perlu.
+
+## Worker
+
+`cmd/worker` memproses antrean [Asynq](https://github.com/hibiken/asynq) di Redis yang sama dengan
+rate limit. API hanya mengantre, jadi submit tetap ringan:
+
+| Tugas | Kapan | Catatan |
+| --- | --- | --- |
+| `response:aggregate` | setiap submit | menambah `question_stats`; idempoten lewat `responses.aggregated_at`, aman di-retry |
+| `form:notify` | submit, bila notifikasi aktif | dijadwalkan `NOTIFY_DELAY` (default 2m) dan unik per form, jadi respons beruntun digabung jadi satu email "N respons baru"; isi jawaban tidak ikut dikirim |
+| `export:xlsx` | tombol Unduh → Excel | file disimpan di `exports/<form>/<id>.xlsx`; kolom mengikuti draft terbaru, label opsi dari versi yang diisi responden |
+
+Tanpa `REDIS_URL` (lokal minimal), ringkasan dihitung langsung saat submit, sedangkan notifikasi
+dan export XLSX nonaktif. Bila antrean gagal saat submit, API juga menghitung ringkasan langsung.
+
+Email memakai SMTP (`SMTP_*`; port 465 = TLS langsung, lainnya STARTTLS). Untuk lokal, jalankan
+[Mailpit](https://mailpit.axllent.org/) dan set `SMTP_HOST=localhost`, `SMTP_PORT=1025`; email
+terlihat di http://localhost:8025. Kolom waktu XLSX memakai zona `TZ` (default compose: Asia/Jakarta).
+
+## Belum dikerjakan (sesuai roadmap)
+
+| Fase | Item |
+| --- | --- |
+| 1 | UI sharing ke kolaborator (tabel `form_permissions` sudah ada), folder |
+| 3 | Kolaborasi real-time (Yjs), pre-filled link, embed, template, edit respons via `edit_token`, rilis nilai quiz manual |
+| 4 | Load test endpoint submit, WCAG, i18n, backup, observability (Sentry, OpenTelemetry) |
+
+Fase 2 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
+diubah, ambil skema per `version_id`.

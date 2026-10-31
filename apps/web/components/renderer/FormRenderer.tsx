@@ -1,0 +1,556 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleAlert, FileText, LoaderCircle, Star, Upload, X } from "lucide-react";
+import {
+  OTHER,
+  isQuestion,
+  nextSectionIndex,
+  validationMessage,
+  type Answer,
+  type Answers,
+  type FormTheme,
+  type Item,
+} from "@formbuilder/form-schema";
+import { api, ApiError, getMe, loginUrl, type PublicForm, type User } from "@/lib/api";
+import { fileNameOf, uploadFile } from "@/lib/upload";
+import { ConfirmDialog } from "@/components/ui/Dialog";
+import { HeaderImage } from "@/components/ui/HeaderImage";
+import { Turnstile, type TurnstileHandle } from "./Turnstile";
+
+type Result = { message: string; score?: number; maxScore?: number };
+
+export function FormRenderer({ slug, form }: { slug: string; form: PublicForm }) {
+  const { schema, settings, theme } = form;
+  const [answers, setAnswers] = useState<Answers>({});
+  const [email, setEmail] = useState("");
+  const [current, setCurrent] = useState(0);
+  const [history, setHistory] = useState<number[]>([]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  // undefined = belum dicek, null = tidak login.
+  const [me, setMe] = useState<User | null | undefined>(undefined);
+  const needsLogin = settings.limitOneResponse;
+  const [captcha, setCaptcha] = useState<string | null>(null);
+  const captchaRef = useRef<TurnstileHandle>(null);
+
+  useEffect(() => {
+    if (needsLogin || settings.collectEmail) getMe().then(setMe);
+  }, [needsLogin, settings.collectEmail]);
+
+  const section = schema.sections[current];
+  const isLast = nextSectionIndex(schema, current, answers) === -1;
+  // Validasi respons diperiksa langsung saat mengetik, seperti Google Forms.
+  const setAnswer = (item: Item, a: Answer) => {
+    setAnswers((prev) => ({ ...prev, [item.id]: a }));
+    const msg = isBlank(a) ? "" : validationMessage(item, a);
+    if (msg) setErrors((prev) => ({ ...prev, [item.id]: msg }));
+    else if (errors[item.id]) setErrors(({ [item.id]: _, ...rest }) => rest);
+  };
+
+  if (!settings.acceptingResponses) {
+    return (
+      <Shell theme={theme}>
+        <TitleCard title={form.title}>
+          <p className="mt-4 text-sm">Formulir ini tidak lagi menerima respons. Hubungi pemilik formulir jika menurut Anda ini adalah kesalahan.</p>
+        </TitleCard>
+      </Shell>
+    );
+  }
+
+  if (needsLogin && me === null) {
+    return (
+      <Shell theme={theme}>
+        <TitleCard title={form.title}>
+          <p className="mt-4 text-sm">Anda perlu login untuk mengisi formulir ini. Setiap akun hanya bisa mengirim satu respons.</p>
+          <a href={loginUrl(`/f/${slug}`)} className="btn btn-primary mt-5">
+            Login
+          </a>
+        </TitleCard>
+      </Shell>
+    );
+  }
+
+  if (result) {
+    return (
+      <Shell theme={theme}>
+        <TitleCard title={form.title}>
+          <p className="mt-4 text-sm">{result.message}</p>
+          {result.maxScore !== undefined && (
+            <p className="mt-4 inline-block rounded-md bg-[color-mix(in_srgb,var(--brand)_10%,white)] px-4 py-2 font-medium">
+              Skor: {result.score} / {result.maxScore}
+            </p>
+          )}
+          <button className="mt-5 block text-sm text-[#1a73e8] underline-offset-2 hover:underline" onClick={() => location.reload()}>
+            Kirim respons lain
+          </button>
+        </TitleCard>
+      </Shell>
+    );
+  }
+
+  // Validasi ringan di client agar responden cepat tahu; server tetap validasi ulang penuh.
+  function checkSection(): boolean {
+    const errs: Record<string, string> = {};
+    for (const it of section.items) {
+      if (!isQuestion(it.type)) continue;
+      const a = answers[it.id];
+      if (!a || isBlank(a)) {
+        if (it.required) errs[it.id] = "Pertanyaan ini wajib diisi";
+        continue;
+      }
+      if (a.choices?.includes(OTHER) && !a.other?.trim()) errs[it.id] = "Isi jawaban lainnya";
+      const msg = validationMessage(it, a);
+      if (msg) errs[it.id] = msg;
+    }
+    if (current === 0 && settings.collectEmail && !me && !email.includes("@")) errs._email = "Email wajib diisi";
+    setErrors(errs);
+    const first = Object.keys(errs)[0];
+    if (first) document.getElementById(`q-${first}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return !first;
+  }
+
+  function next() {
+    if (!checkSection()) return;
+    const n = nextSectionIndex(schema, current, answers);
+    if (n === -1) return submit();
+    setHistory((h) => [...h, current]);
+    setCurrent(n);
+    window.scrollTo({ top: 0 });
+  }
+
+  function back() {
+    setCurrent(history.at(-1) ?? 0);
+    setHistory((h) => h.slice(0, -1));
+    window.scrollTo({ top: 0 });
+  }
+
+  function clearForm() {
+    setAnswers({});
+    setEmail("");
+    setErrors({});
+    setHistory([]);
+    setCurrent(0);
+    window.scrollTo({ top: 0 });
+  }
+
+  async function submit() {
+    if (form.captchaSiteKey && !captcha) {
+      setErrors({ _form: "Selesaikan verifikasi anti-spam di atas tombol Kirim." });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const r = await api<Result>(`/public/forms/${encodeURIComponent(slug)}/responses`, {
+        method: "POST",
+        body: JSON.stringify({ versionId: form.versionId, email, answers, captchaToken: captcha ?? "" }),
+      });
+      setResult(r);
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      // Token Turnstile hanya berlaku sekali; minta token baru untuk percobaan berikutnya.
+      captchaRef.current?.reset();
+      if (e instanceof ApiError && e.status === 401) {
+        setMe(null); // tampilkan layar login
+      } else if (e instanceof ApiError && e.fields) {
+        setErrors(e.fields);
+        const first = schema.sections.findIndex((s) => s.items.some((i) => e.fields![i.id]));
+        if (first >= 0) setCurrent(first);
+      } else {
+        setErrors({ _form: (e as Error).message });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const multiPage = schema.sections.length > 1;
+  const progress = Math.round(((history.length + 1) / schema.sections.length) * 100);
+  const intro = current === 0 ? form.description : section.description;
+
+  return (
+    <Shell theme={theme}>
+      <TitleCard title={current === 0 ? form.title : section.title || form.title}>
+        {intro && <p className="mt-3 whitespace-pre-line text-sm leading-relaxed">{intro}</p>}
+        {me && (
+          <p className="-mx-4 mt-4 border-t border-[var(--line)] px-4 pt-3 text-sm sm:-mx-6 sm:px-6">
+            <span className="font-medium">{me.email}</span>
+            {settings.collectEmail && <span className="text-[var(--muted)]"> · email akan direkam saat Anda mengirim formulir ini</span>}
+          </p>
+        )}
+        <p className="-mx-4 mt-4 border-t border-[var(--line)] px-4 pt-3 text-sm text-[var(--danger)] sm:-mx-6 sm:px-6">
+          * Menunjukkan pertanyaan yang wajib diisi
+        </p>
+      </TitleCard>
+
+      {current === 0 && settings.collectEmail && !me && (
+        <QuestionShell id="_email" error={errors._email}>
+          <label htmlFor="email-input" className="block text-base">
+            Email <span className="text-[var(--danger)]">*</span>
+          </label>
+          <input id="email-input" type="email" autoComplete="email" className="field mt-4 sm:w-1/2" placeholder="Email Anda" value={email}
+            onChange={(e) => setEmail(e.target.value)} />
+        </QuestionShell>
+      )}
+
+      {section.items.map((it) =>
+        it.type === "title" ? (
+          <div key={it.id} className="overflow-hidden rounded-lg border border-[var(--line)] bg-white">
+            <h2 className="bg-[var(--brand)] px-4 py-3 text-lg text-white sm:px-6">{it.title}</h2>
+            {it.description && <p className="whitespace-pre-line px-4 py-4 text-sm sm:px-6">{it.description}</p>}
+          </div>
+        ) : (
+          <QuestionShell key={it.id} id={it.id} error={errors[it.id]}>
+            <fieldset>
+              <legend className="mb-1 text-base">
+                {it.title}
+                {it.required && <span className="text-[var(--danger)]"> *</span>}
+              </legend>
+              {it.description && <p className="mb-2 whitespace-pre-line text-sm text-[var(--muted)]">{it.description}</p>}
+              <div className="mt-4">
+                <QuestionInput slug={slug} item={it} value={answers[it.id]} onChange={(a) => setAnswer(it, a)} />
+              </div>
+            </fieldset>
+          </QuestionShell>
+        ),
+      )}
+
+      {isLast && form.captchaSiteKey && (
+        <Turnstile
+          ref={captchaRef}
+          siteKey={form.captchaSiteKey}
+          onToken={setCaptcha}
+          onError={(m) => setErrors((e) => ({ ...e, _form: m }))}
+        />
+      )}
+
+      {errors._form && (
+        <p role="alert" className="flex items-center gap-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-[var(--danger)]">
+          <CircleAlert size={18} /> {errors._form}
+        </p>
+      )}
+
+      <div className="flex flex-col-reverse gap-4 pt-2 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-3">
+          {history.length > 0 && (
+            <button className="btn btn-outline shadow-sm" onClick={back}>
+              Kembali
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={next} disabled={submitting}>
+            {isLast ? (submitting ? "Mengirim…" : "Kirim") : "Berikutnya"}
+          </button>
+          <button className="btn btn-text ml-auto sm:hidden" onClick={() => setConfirmClear(true)}>
+            Kosongkan
+          </button>
+        </div>
+        {settings.showProgress && multiPage && (
+          <div className="flex flex-1 items-center gap-3 text-xs text-[var(--muted)]" aria-label={`Halaman ${history.length + 1} dari ${schema.sections.length}`}>
+            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-black/10 sm:max-w-48">
+              <div className="h-full rounded-full bg-[var(--brand)] transition-[width]" style={{ width: `${progress}%` }} />
+            </div>
+            Halaman {history.length + 1} dari {schema.sections.length}
+          </div>
+        )}
+        <button className="btn btn-text ml-auto hidden sm:inline-flex" onClick={() => setConfirmClear(true)}>
+          Kosongkan formulir
+        </button>
+      </div>
+
+      <footer className="pb-6 pt-8 text-center text-xs text-[var(--muted)]">
+        <p>Jangan pernah mengirimkan sandi melalui formulir ini.</p>
+        <p className="mt-2">Konten ini dibuat oleh pemilik formulir, bukan oleh Formbuilder.</p>
+        <p className="mt-4 text-xl font-medium tracking-tight text-gray-500">Formbuilder</p>
+      </footer>
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Kosongkan formulir?"
+        message="Tindakan ini akan menghapus semua jawaban Anda dari semua bagian dan tidak dapat diurungkan."
+        confirmLabel="Kosongkan formulir"
+        onConfirm={clearForm}
+        onClose={() => setConfirmClear(false)}
+      />
+    </Shell>
+  );
+}
+
+function Shell({ children, theme }: { children: ReactNode; theme: FormTheme }) {
+  return (
+    <main className="min-h-screen px-2 py-3 sm:px-4 sm:py-6" style={{ background: theme.background, ["--brand" as string]: theme.color }}>
+      <div className="mx-auto max-w-[640px] space-y-3">
+        {theme.headerImageUrl && <HeaderImage src={theme.headerImageUrl} />}
+        {children}
+      </div>
+    </main>
+  );
+}
+
+function TitleCard({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-white">
+      <div className="h-2.5 bg-[var(--brand)]" />
+      <div className="px-4 pb-4 pt-4 sm:px-6 sm:pb-5 sm:pt-5">
+        <h1 className="break-words text-[26px] leading-tight sm:text-[32px]">{title}</h1>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function QuestionShell({ id, error, children }: { id: string; error?: string; children: ReactNode }) {
+  return (
+    <div
+      id={`q-${id}`}
+      className={`rounded-lg border bg-white p-4 transition-colors sm:p-6 ${error ? "border-[var(--danger)]" : "border-[var(--line)]"}`}
+    >
+      {children}
+      {error && (
+        <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-[var(--danger)]">
+          <CircleAlert size={18} /> {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const choiceInput = "h-5 w-5 shrink-0 cursor-pointer accent-[var(--brand)]";
+
+const isBlank = (a: Answer) =>
+  !a.text?.trim() && a.number === undefined && !a.choices?.length && !Object.keys(a.grid ?? {}).length && !a.files?.length;
+
+type InputProps = { slug: string; item: Item; value?: Answer; onChange: (a: Answer) => void };
+
+function QuestionInput({ slug, item, value, onChange }: InputProps) {
+  const choices = value?.choices ?? [];
+  switch (item.type) {
+    case "short_answer": {
+      const kind = item.validation?.kind;
+      return <input className="field sm:w-1/2" placeholder="Jawaban Anda" aria-label={item.title} value={value?.text ?? ""}
+        type={kind === "email" ? "email" : kind === "url" ? "url" : "text"}
+        inputMode={kind === "number" ? "decimal" : undefined}
+        onChange={(e) => onChange({ text: e.target.value })} />;
+    }
+    case "paragraph":
+      return <textarea className="field resize-none [field-sizing:content]" rows={1} placeholder="Jawaban Anda" aria-label={item.title}
+        value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
+    case "multiple_choice":
+    case "checkboxes": {
+      const multi = item.type === "checkboxes";
+      const toggle = (id: string) =>
+        multi
+          ? onChange({ ...value, choices: choices.includes(id) ? choices.filter((c) => c !== id) : [...choices, id] })
+          : onChange({ ...value, choices: [id] });
+      return (
+        <div className="-my-1">
+          {item.options?.map((o) => (
+            <label key={o.id} className="flex min-h-11 cursor-pointer items-center gap-3 py-1 text-sm">
+              <input type={multi ? "checkbox" : "radio"} name={item.id} className={choiceInput}
+                checked={choices.includes(o.id)} onChange={() => toggle(o.id)} />
+              <span className="break-words">{o.label}</span>
+            </label>
+          ))}
+          {item.hasOther && (
+            <label className="flex min-h-11 items-center gap-3 py-1 text-sm">
+              <input type={multi ? "checkbox" : "radio"} name={item.id} className={choiceInput}
+                checked={choices.includes(OTHER)} onChange={() => toggle(OTHER)} />
+              Lainnya:
+              <input className="field min-w-0 flex-1" aria-label="Jawaban lainnya" value={value?.other ?? ""}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    other: e.target.value,
+                    choices: choices.includes(OTHER) ? choices : multi ? [...choices, OTHER] : [OTHER],
+                  })
+                } />
+            </label>
+          )}
+          {!multi && choices.length > 0 && !item.required && (
+            <div className="mt-2 flex justify-end">
+              <button type="button" className="btn btn-ghost" onClick={() => onChange({})}>
+                Kosongkan pilihan
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "dropdown":
+      return (
+        <select className="select h-12 w-full sm:w-auto sm:min-w-56" aria-label={item.title} value={choices[0] ?? ""}
+          onChange={(e) => onChange(e.target.value ? { choices: [e.target.value] } : {})}>
+          <option value="">Pilih</option>
+          {item.options?.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+      );
+    case "linear_scale": {
+      const min = item.scale?.min ?? 1;
+      const max = item.scale?.max ?? 5;
+      const nums = Array.from({ length: max - min + 1 }, (_, i) => min + i);
+      return (
+        <div className="text-sm">
+          {(item.scale?.minLabel || item.scale?.maxLabel) && (
+            <div className="mb-2 flex justify-between gap-4 text-[var(--muted)] sm:hidden">
+              <span>{item.scale?.minLabel}</span>
+              <span className="text-right">{item.scale?.maxLabel}</span>
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            {item.scale?.minLabel && <span className="hidden max-w-32 pb-2 text-center sm:block">{item.scale.minLabel}</span>}
+            <div className="flex flex-1 justify-between overflow-x-auto">
+              {nums.map((n) => (
+                <label key={n} className="flex min-w-9 flex-1 cursor-pointer flex-col items-center gap-3 py-1">
+                  {n}
+                  <input type="radio" name={item.id} className={choiceInput}
+                    checked={value?.number === n} onChange={() => onChange({ number: n })} />
+                </label>
+              ))}
+            </div>
+            {item.scale?.maxLabel && <span className="hidden max-w-32 pb-2 text-center sm:block">{item.scale.maxLabel}</span>}
+          </div>
+        </div>
+      );
+    }
+    case "rating": {
+      const max = item.scale?.max ?? 5;
+      return (
+        <div className="flex flex-wrap justify-center gap-1 sm:gap-3" role="radiogroup" aria-label={item.title}>
+          {Array.from({ length: max }, (_, i) => i + 1).map((n) => {
+            const on = value?.number !== undefined && n <= value.number;
+            return (
+              <button key={n} type="button" role="radio" aria-checked={value?.number === n} aria-label={`${n} bintang`}
+                onClick={() => onChange({ number: n })}
+                className="flex flex-col items-center gap-1 rounded p-1 text-sm text-[var(--muted)] hover:bg-black/5">
+                {n}
+                <Star size={32} strokeWidth={1.5} className={on ? "fill-[var(--brand)] text-[var(--brand)]" : "text-gray-400"} />
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    case "mc_grid":
+    case "checkbox_grid": {
+      const multi = item.type === "checkbox_grid";
+      const grid = value?.grid ?? {};
+      const set = (r: string, c: string) => {
+        const cur = grid[r] ?? [];
+        const nextCols = multi ? (cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c]) : [c];
+        onChange({ grid: { ...grid, [r]: nextCols } });
+      };
+      return (
+        <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <table className="w-full border-separate border-spacing-y-1 text-center text-sm">
+            <thead>
+              <tr>
+                <th className="sticky left-0 bg-white" />
+                {item.grid?.columns.map((c) => <th key={c.id} className="min-w-16 px-2 py-2 font-normal">{c.label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {item.grid?.rows.map((r) => (
+                <tr key={r.id} className="bg-[#f8f9fa]">
+                  <td className="sticky left-0 rounded-l bg-[#f8f9fa] px-3 py-3 text-left">{r.label}</td>
+                  {item.grid?.columns.map((c, ci, cols) => (
+                    <td key={c.id} className={ci === cols.length - 1 ? "rounded-r" : ""}>
+                      <input type={multi ? "checkbox" : "radio"} name={`${item.id}-${r.id}`}
+                        className={choiceInput} aria-label={`${r.label} ${c.label}`}
+                        checked={(grid[r.id] ?? []).includes(c.id)} onChange={() => set(r.id, c.id)} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+    case "date":
+      return <input type="date" className="field w-full sm:w-56" aria-label={item.title} value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
+    case "time":
+      return <input type="time" className="field w-full sm:w-40" aria-label={item.title} value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
+    case "file_upload":
+      return <FileInput slug={slug} item={item} value={value} onChange={onChange} />;
+    case "image":
+      // eslint-disable-next-line @next/next/no-img-element
+      return item.mediaUrl ? <img src={item.mediaUrl} alt={item.title} className="max-w-full rounded" /> : null;
+    case "video":
+      return item.mediaUrl ? <a href={item.mediaUrl} target="_blank" rel="noreferrer" className="break-all text-sm text-[#1a73e8] underline">{item.mediaUrl}</a> : null;
+    default:
+      return null;
+  }
+}
+
+function FileInput({ slug, item, value, onChange }: InputProps) {
+  const files = value?.files ?? [];
+  const maxFiles = item.file?.maxFiles ?? 1;
+  const maxMb = item.file?.maxSizeMb ?? 10;
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState("");
+
+  async function add(list: FileList) {
+    setError("");
+    let next = files;
+    for (const f of Array.from(list).slice(0, maxFiles - files.length)) {
+      if (f.size > maxMb * 1024 * 1024) {
+        setError(`${f.name} melebihi ${maxMb} MB.`);
+        continue;
+      }
+      setBusy((n) => n + 1);
+      try {
+        const { key } = await uploadFile(`/public/forms/${encodeURIComponent(slug)}/uploads`, f, { questionId: item.id });
+        next = [...next, key];
+        onChange({ files: next });
+      } catch (e) {
+        setError(`${f.name}: ${(e as Error).message}`);
+      } finally {
+        setBusy((n) => n - 1);
+      }
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      {files.map((key) => (
+        <div key={key} className="flex items-center gap-3 rounded-md border border-[var(--line)] px-3 py-2 text-sm">
+          <FileText size={18} className="shrink-0 text-[var(--muted)]" />
+          <span className="min-w-0 flex-1 truncate">{fileNameOf(key)}</span>
+          <button
+            type="button"
+            className="icon-btn h-8 w-8"
+            aria-label={`Hapus ${fileNameOf(key)}`}
+            onClick={() => onChange({ files: files.filter((k) => k !== key) })}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ))}
+      {files.length + busy < maxFiles && (
+        <label className="btn btn-outline cursor-pointer text-[var(--brand)] focus-within:ring-2 focus-within:ring-[var(--focus)]">
+          <Upload size={18} /> Tambahkan file
+          <input
+            type="file"
+            className="sr-only"
+            multiple={maxFiles > 1}
+            accept={item.file?.accept?.join(",")}
+            onChange={(e) => {
+              if (e.target.files?.length) void add(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      )}
+      {busy > 0 && (
+        <p className="flex items-center gap-2 text-sm text-[var(--muted)]">
+          <LoaderCircle size={16} className="animate-spin" /> Mengunggah…
+        </p>
+      )}
+      <p className="text-xs text-[var(--muted)]">
+        Maks. {maxFiles} file, {maxMb} MB per file.
+      </p>
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}

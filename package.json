@@ -1,0 +1,13 @@
+{
+  "name": "formbuilder",
+  "private": true,
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "dev:api": "cd apps/api && go run ./cmd/api",
+    "dev:worker": "cd apps/api && go run ./cmd/worker",
+    "build:web": "pnpm --filter web build",
+    "test:api": "cd apps/api && go test ./...",
+    "typecheck": "pnpm --filter web typecheck"
+  }
+}
