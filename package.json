@@ -6,8 +6,10 @@
     "dev:web": "pnpm --filter web dev",
     "dev:api": "cd apps/api && go run ./cmd/api",
     "dev:worker": "cd apps/api && go run ./cmd/worker",
+    "dev:collab": "pnpm --filter collab dev",
     "build:web": "pnpm --filter web build",
     "test:api": "cd apps/api && go test ./...",
+    "test:collab": "pnpm --filter collab test",
     "typecheck": "pnpm --filter web typecheck"
   }
 }

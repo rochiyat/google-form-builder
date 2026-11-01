@@ -71,6 +71,8 @@ export interface EditableForm {
   settings: FormSettings;
   theme: FormTheme;
   revision: number;
+  /** Bagian dari nama dokumen kolaborasi; naik bila draft diubah di luar editor kolaboratif. */
+  collabEpoch: number;
 }
 
 export interface PublicForm {

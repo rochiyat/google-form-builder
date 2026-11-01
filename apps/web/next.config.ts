@@ -6,7 +6,7 @@ import type { NextConfig } from "next";
 const API = process.env.API_INTERNAL_URL ?? "http://localhost:8080";
 
 const config: NextConfig = {
-  transpilePackages: ["@formbuilder/form-schema"],
+  transpilePackages: ["@formbuilder/form-schema", "@formbuilder/form-collab"],
   async headers() {
     // Selaras dengan Caddyfile: formulir publik boleh di-iframe, sisanya tidak.
     return [

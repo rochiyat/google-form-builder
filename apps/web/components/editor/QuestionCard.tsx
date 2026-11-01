@@ -37,6 +37,7 @@ import { Switch } from "@/components/ui/Switch";
 import { useImagePicker } from "./ImagePicker";
 import { VALIDATION_DEFAULTS, ValidationEditor } from "./ValidationEditor";
 import { AnswerKey, QUIZ_TYPES } from "./AnswerKey";
+import { PeerMarker } from "./Presence";
 
 type TypeInfo = { label: string; icon: LucideIcon };
 
@@ -130,6 +131,7 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
       }}
     >
       {active && <span className="absolute inset-y-0 left-0 w-1.5 rounded-l-lg bg-[var(--focus)]" />}
+      <PeerMarker id={item.id} />
 
       <button
         {...attributes}

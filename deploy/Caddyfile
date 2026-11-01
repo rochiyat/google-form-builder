@@ -1,5 +1,6 @@
 # Edge proxy: satu-satunya pintu masuk dari internet.
 # - /api/*  -> API Go langsung (tidak lewat Next.js)
+# - /collab -> layanan kolaborasi real-time (WebSocket Hocuspocus)
 # - /formbuilder/* -> Garage (bucket storage); presigned URL dari API menunjuk ke sini
 # - lainnya -> Next.js
 # Caddy MENIMPA X-Forwarded-For dengan IP klien asli (header kiriman klien diabaikan),
@@ -12,6 +13,10 @@
 
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM:api:8080}
+	}
+
+	handle /collab* {
+		reverse_proxy {$COLLAB_UPSTREAM:collab:1234}
 	}
 
 	# Host asli diteruskan apa adanya: tanda tangan presigned URL memuat host.

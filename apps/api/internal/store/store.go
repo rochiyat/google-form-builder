@@ -41,6 +41,7 @@ type Form struct {
 	Settings         formschema.Settings `json:"settings"`
 	Theme            json.RawMessage     `json:"theme"`
 	Revision         int                 `json:"revision"`
+	CollabEpoch      int                 `json:"collabEpoch"`
 	CurrentVersionID *string             `json:"currentVersionId"`
 	UpdatedAt        time.Time           `json:"updatedAt"`
 }
@@ -174,10 +175,10 @@ func (s *Store) GetForm(ctx context.Context, id, userID string) (*Form, error) {
 	f := Form{Role: role}
 	err = s.db.QueryRow(ctx, `
 		SELECT id, title, description, slug, status, draft_schema, settings, theme, revision,
-		       current_version_id, updated_at
+		       collab_epoch, current_version_id, updated_at
 		FROM forms WHERE id = $1`, id).Scan(
 		&f.ID, &f.Title, &f.Description, &f.Slug, &f.Status, &f.Schema, &f.Settings, &f.Theme,
-		&f.Revision, &f.CurrentVersionID, &f.UpdatedAt)
+		&f.Revision, &f.CollabEpoch, &f.CurrentVersionID, &f.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -203,12 +204,25 @@ func (s *Store) UpdateDraft(ctx context.Context, id, userID string, u DraftUpdat
 	if !canEdit(role) {
 		return 0, ErrForbidden
 	}
+	// Perubahan di luar layanan collab membuat state Yjs yang tersimpan usang.
+	rev, err := writeDraft(ctx, s.db, id, u, "collab_epoch = collab_epoch + 1", "revision = $2", u.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrConflict
+	}
+	return rev, err
+}
+
+// writeDraft menjalankan UPDATE draft bersama: extraSet ditambahkan ke SET, where menjadi
+// syarat tambahan dengan $2 = cond. Mengembalikan pgx.ErrNoRows bila syarat tidak terpenuhi.
+func writeDraft(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id string, u DraftUpdate, extraSet, where string, cond any) (int, error) {
 	var themeArg any
 	if len(u.Theme) > 0 {
 		themeArg = u.Theme
 	}
 	var rev int
-	err = s.db.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		UPDATE forms SET
 			title        = COALESCE($3, title),
 			description  = COALESCE($4, description),
@@ -220,12 +234,10 @@ func (s *Store) UpdateDraft(ctx context.Context, id, userID string, u DraftUpdat
 			                     AND NOT COALESCE((settings ->> 'notifyOnResponse')::boolean, false)
 			                    THEN now() ELSE notified_at END,
 			revision     = revision + 1,
-			updated_at   = now()
-		WHERE id = $1 AND revision = $2
-		RETURNING revision`, id, u.Revision, u.Title, u.Description, u.Schema, u.Settings, themeArg).Scan(&rev)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrConflict
-	}
+			updated_at   = now(),
+			`+extraSet+`
+		WHERE id = $1 AND `+where+`
+		RETURNING revision`, id, cond, u.Title, u.Description, u.Schema, u.Settings, themeArg).Scan(&rev)
 	return rev, err
 }
 

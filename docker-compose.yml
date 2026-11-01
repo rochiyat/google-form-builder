@@ -13,7 +13,7 @@ services:
     networks:
       default:
         ipv4_address: 172.28.0.10
-    depends_on: [api, web]
+    depends_on: [api, web, collab]
 
   postgres:
     image: postgres:16-alpine
@@ -72,6 +72,7 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
       NOTIFY_DELAY: ${NOTIFY_DELAY:-2m}
+      COLLAB_SECRET: ${COLLAB_SECRET:?isi COLLAB_SECRET di .env}
     expose: ["8080"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -102,12 +103,25 @@ services:
       redis: { condition: service_healthy }
       api: { condition: service_started } # api menjalankan migrasi
 
+  # Kolaborasi real-time (Hocuspocus/Yjs). Memuat & menyimpan dokumen lewat /internal/collab di api.
+  collab:
+    build:
+      context: .
+      dockerfile: apps/collab/Dockerfile
+    environment:
+      API_INTERNAL_URL: http://api:8080
+      COLLAB_SECRET: ${COLLAB_SECRET:?isi COLLAB_SECRET di .env}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost}
+    expose: ["1234"]
+    depends_on: [api]
+
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
         API_INTERNAL_URL: http://api:8080
+        NEXT_PUBLIC_COLLAB_URL: /collab
     environment:
       API_INTERNAL_URL: http://api:8080
     expose: ["3000"]

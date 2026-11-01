@@ -49,6 +49,9 @@ type Config struct {
 	// Jeda sebelum email ringkasan respons baru dikirim; respons selama jeda digabung jadi satu email.
 	NotifyDelay time.Duration
 
+	// Rahasia bersama dengan layanan collab untuk endpoint /internal/collab. Kosong = nonaktif.
+	CollabSecret string
+
 	// Endpoint Google; bisa dioverride untuk test dengan provider palsu.
 	GoogleAuthURL     string
 	GoogleTokenURL    string
@@ -89,6 +92,7 @@ func Load() Config {
 		SMTPPassword:       os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:           env("SMTP_FROM", "Formbuilder <noreply@localhost>"),
 		NotifyDelay:        duration(env("NOTIFY_DELAY", "2m")),
+		CollabSecret:       os.Getenv("COLLAB_SECRET"),
 	}
 }
 

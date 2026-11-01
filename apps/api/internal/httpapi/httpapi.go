@@ -69,6 +69,11 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
 
+	// Layanan collab (Hocuspocus) memuat dan menyimpan dokumen Yjs lewat sini.
+	collab := app.Group("/internal/collab", s.requireCollabSecret)
+	collab.Get("/forms/:id", s.collabLoad)
+	collab.Put("/forms/:id", s.collabSave)
+
 	api := app.Group("/api", s.checkOrigin, s.optionalUser)
 
 	// Batas laju (per jendela waktu). Angka ini titik awal; sesuaikan dari data produksi.

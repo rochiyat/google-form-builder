@@ -1,6 +1,7 @@
 # Formbuilder
 
-Form builder setara Google Forms. Monorepo: **Next.js** (web) + **Go Fiber** (api) + **PostgreSQL**.
+Form builder setara Google Forms. Monorepo: **Next.js** (web) + **Go Fiber** (api) + **PostgreSQL**,
+plus layanan **Hocuspocus/Yjs** (collab) untuk penyuntingan bersama secara real-time.
 Rencana lengkap ada di dokumen "Rencana Aplikasi Form Builder".
 
 ```
@@ -11,6 +12,7 @@ formbuilder/
 │  │  ├─ app/forms/[id]/edit  editor (autosave, drag & drop, undo/redo, section, percabangan)
 │  │  ├─ app/forms/[id]/responses  ringkasan + individual + export CSV/XLSX
 │  │  └─ app/f/[slug]/        halaman publik (SSR)
+│  ├─ collab/                 Node + Hocuspocus 4: kolaborasi real-time editor (Yjs)
 │  └─ api/                    Go 1.24 + Fiber v2 + pgx v5
 │     ├─ cmd/api/             entrypoint API
 │     ├─ cmd/worker/          worker antrean Asynq (ringkasan, email, export XLSX)
@@ -23,9 +25,10 @@ formbuilder/
 │     ├─ internal/migrate/    runner migrasi (format goose)
 │     └─ migrations/          SQL
 ├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
-├─ deploy/Caddyfile           edge proxy: /api -> Go, lainnya -> Next.js
+├─ packages/form-collab/      pemetaan snapshot editor <-> dokumen Yjs (dipakai web & collab)
+├─ deploy/Caddyfile           edge proxy: /api -> Go, /collab -> Hocuspocus, lainnya -> Next.js
 ├─ docker/garage/garage.toml  konfigurasi storage Garage
-└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, web
+└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, collab, web
 ```
 
 ## Menjalankan
@@ -33,7 +36,7 @@ formbuilder/
 **Semua lewat Docker:**
 
 ```bash
-cp .env.example .env        # isi SESSION_SECRET (openssl rand -hex 32)
+cp .env.example .env        # isi SESSION_SECRET dan COLLAB_SECRET (openssl rand -hex 32)
 docker compose up --build
 # buka http://localhost  (lewat Caddy; API & web tidak diekspos langsung)
 ```
@@ -54,9 +57,13 @@ set -a; . ./.env; set +a; go run ./cmd/api
 pnpm install
 cp apps/web/.env.example apps/web/.env.local
 pnpm dev:web
+
+# Collab (terminal lain; opsional, lihat "Kolaborasi real-time")
+cp apps/collab/.env.example apps/collab/.env   # COLLAB_SECRET sama dengan apps/api/.env
+pnpm dev:collab
 ```
 
-Test: `pnpm test:api` (validasi & percabangan) dan `pnpm typecheck`.
+Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs) dan `pnpm typecheck`.
 
 ## Yang sudah jalan
 
@@ -64,6 +71,8 @@ Test: `pnpm test:api` (validasi & percabangan) dan `pnpm typecheck`.
 - Editor: 12 tipe pertanyaan + blok judul, opsi "Lainnya", drag & drop, duplikat, wajib diisi,
   section dengan percabangan "go to section", setelan, warna tema, undo/redo, autosave dengan
   optimistic locking (409 bila form diubah di tab lain).
+- Kolaborasi real-time antar editor (Yjs): perubahan langsung, avatar dan penanda kartu yang sedang
+  disunting orang lain, urungkan hanya untuk perubahan sendiri. Lihat [Kolaborasi real-time](#kolaborasi-real-time).
 - Publish membuat `form_versions` baru; respons selalu merujuk versi yang diisi.
 - Halaman publik SSR: navigasi multi-section mengikuti percabangan, validasi client.
 - Server memvalidasi ulang: hanya section yang benar-benar dilalui yang dicek, jawaban dari
@@ -211,13 +220,42 @@ Email memakai SMTP (`SMTP_*`; port 465 = TLS langsung, lainnya STARTTLS). Untuk 
 [Mailpit](https://mailpit.axllent.org/) dan set `SMTP_HOST=localhost`, `SMTP_PORT=1025`; email
 terlihat di http://localhost:8025. Kolom waktu XLSX memakai zona `TZ` (default compose: Asia/Jakarta).
 
+## Kolaborasi real-time
+
+Beberapa editor dapat menyunting satu formulir bersamaan, seperti Google Forms:
+
+- Perubahan tampil langsung di semua editor yang membuka formulir; avatar mereka muncul di header dan
+  kartu yang sedang mereka sunting diberi bingkai berwarna berisi nama.
+- Penggabungan per field: dua orang yang mengubah pertanyaan berbeda (atau field berbeda dari pertanyaan
+  yang sama) tidak saling menimpa. Bila mengetik di field yang sama, penulis terakhir yang menang.
+- Urungkan (Ctrl+Z) hanya membatalkan perubahan sendiri, bukan perubahan kolaborator.
+- Pelihat menerima perubahan langsung tetapi tidak bisa mengubah (server menolak update dari koneksinya).
+- Koneksi putus: editor tetap bisa dipakai ("Offline"); perubahan dikirim saat tersambung lagi.
+
+Cara kerja: editor (`apps/web/lib/collab.ts`) membuka dokumen Yjs `form:<id>:<epoch>` di layanan
+`apps/collab` (Hocuspocus). Layanan itu memeriksa akses dengan meneruskan cookie sesi ke
+`GET /api/forms/:id`, lalu memuat dan menyimpan dokumen lewat endpoint internal API
+`/internal/collab/forms/:id` (dijaga `COLLAB_SECRET`, tidak diekspos Caddy). API menyimpan draft JSON
+(dipakai publikasi, respons, export) dan state Yjs dalam satu transaksi, kira-kira 1,5 detik setelah
+perubahan terakhir; tombol Publikasikan meminta simpan segera lebih dulu.
+
+Bila draft diubah di luar layanan collab (PATCH `/api/forms/:id`, mis. editor dalam mode cadangan),
+`collab_epoch` naik: state Yjs lama tidak dipakai lagi dan editor yang masih memegangnya diminta memuat
+ulang. Tanpa `NEXT_PUBLIC_COLLAB_URL`, atau bila layanan collab tidak tersambung dalam 6 detik, editor
+kembali ke autosave biasa.
+
+Uji ujung ke ujung (butuh API `AUTH_MODE=dev` dan collab berjalan):
+`COLLAB_E2E=1 pnpm test:collab`.
+
+Satu instance collab cukup untuk satu server. Untuk beberapa instance di belakang load balancer,
+pasang `@hocuspocus/extension-redis` agar dokumen yang sama tersinkron antar instance.
+
 ## Belum dikerjakan (sesuai roadmap)
 
 | Fase | Item |
 | --- | --- |
 | 1 | Folder |
-| 3 | Kolaborasi real-time (Yjs); sharing kolaborator sudah tersedia |
 | 4 | Load test endpoint submit, WCAG, i18n, backup, observability (Sentry, OpenTelemetry) |
 
-Fase 2 selesai; fase 3 selesai kecuali kolaborasi real-time. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
+Fase 2 dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

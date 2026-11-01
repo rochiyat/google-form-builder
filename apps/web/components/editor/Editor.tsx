@@ -36,19 +36,23 @@ import {
   Video,
 } from "lucide-react";
 import { newId, newItem, type FormSettings, type ItemType } from "@formbuilder/form-schema";
-import { api, ApiError, type EditableForm } from "@/lib/api";
+import { api, ApiError, getMe, type EditableForm } from "@/lib/api";
+import { COLLAB_URL, connectCollab, type Collab } from "@/lib/collab";
 import { useEditor, type Snapshot } from "@/lib/editor-store";
 import { HeaderImage } from "@/components/ui/HeaderImage";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
 import { EditorHeader } from "./EditorHeader";
 import { EditorContext, useImagePicker } from "./ImagePicker";
+import { PeerMarker, Peers } from "./Presence";
 import { QuestionCard } from "./QuestionCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { ShareDialog } from "./ShareDialog";
 import { ThemeMenu } from "./ThemeMenu";
 
 const AUTOSAVE_MS = 800;
+/** Batas tunggu sinkron pertama dengan layanan collab sebelum kembali ke mode autosave biasa. */
+const COLLAB_TIMEOUT_MS = 6000;
 
 export function Editor({ id }: { id: string }) {
   const [toast, setToast] = useState<string | null>(null);
@@ -60,7 +64,7 @@ export function Editor({ id }: { id: string }) {
 }
 
 function EditorView({ id, toast, setToast }: { id: string; toast: string | null; setToast: (t: string | null) => void }) {
-  const { doc, status, load, update, undo, redo, setActive, activeId, past, future } = useEditor();
+  const { doc, status, load, update, undo, redo, setActive, activeId, canUndo, canRedo } = useEditor();
   const tab = useSearchParams().get("tab") === "settings" ? "settings" : "questions";
   const [loadError, setLoadError] = useState<string | null>(null);
   const [slug, setSlug] = useState("");
@@ -76,33 +80,62 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
   const closeToast = useCallback(() => setToast(null), [setToast]);
   const header = useImagePicker((url) => update((d) => void (d.theme.headerImageUrl = url)));
 
-  // Muat form.
+  // Muat form. Dengan layanan collab, isi editor datang dari dokumen Yjs bersama (dimuat saat
+  // sinkron pertama); tanpa itu (atau bila collab tidak terjangkau), dari JSON + autosave PATCH.
+  const collab = useRef<Collab | null>(null);
   useEffect(() => {
+    let cancelled = false;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    const loadJSON = (f: EditableForm) =>
+      load({ title: f.title, description: f.description, schema: f.schema, settings: f.settings, theme: f.theme }, f.revision);
+
     api<EditableForm>(`/forms/${id}`)
-      .then((f) => {
+      .then(async (f) => {
+        if (cancelled) return;
         setSlug(f.slug);
         setPublished(f.status === "published");
         readOnlyRef.current = f.role === "viewer";
         setReadOnly(f.role === "viewer");
-        load(
-          {
-            title: f.title,
-            description: f.description,
-            schema: f.schema,
-            settings: f.settings,
-            theme: f.theme,
-          },
-          f.revision,
-        );
+        if (!COLLAB_URL) return loadJSON(f);
+        const me = await getMe();
+        if (cancelled) return;
+        collab.current = connectCollab({
+          formId: id,
+          epoch: f.collabEpoch,
+          revision: f.revision,
+          readOnly: f.role === "viewer",
+          me,
+          onStale: () => useEditor.getState().setStatus("conflict"),
+          onError: (m) => setToast(m),
+        });
+        fallback = setTimeout(() => {
+          if (useEditor.getState().sync) return;
+          collab.current?.destroy();
+          collab.current = null;
+          loadJSON(f);
+          setToast("Kolaborasi real-time tidak tersedia; perubahan tetap disimpan otomatis.");
+        }, COLLAB_TIMEOUT_MS);
       })
       .catch((e) => setLoadError(e.message));
-  }, [id, load]);
+    return () => {
+      cancelled = true;
+      clearTimeout(fallback);
+      collab.current?.destroy();
+      collab.current = null;
+      useEditor.setState({ doc: null, sync: null });
+    };
+  }, [id, load, setToast]);
+
+  // Beri tahu kolaborator kartu mana yang sedang dibuka.
+  useEffect(() => {
+    collab.current?.setActive(activeId);
+  }, [activeId, doc === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Autosave: kirim snapshot terbaru setelah user berhenti mengetik.
   const saving = useRef(false);
   useEffect(() => {
     return useEditor.subscribe((s, prev) => {
-      if (readOnlyRef.current) return;
+      if (readOnlyRef.current || s.sync) return; // mode kolaborasi: server collab yang menyimpan
       if (s.change === prev.change || s.status === "conflict") return;
       clearTimeout(timer.current);
       timer.current = setTimeout(save, AUTOSAVE_MS);
@@ -162,7 +195,13 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
   );
 
   async function publish() {
-    await save();
+    try {
+      if (useEditor.getState().sync) await collab.current?.flush();
+      else await save();
+    } catch (e) {
+      setToast(`Gagal memublikasikan: ${(e as Error).message}`);
+      return;
+    }
     try {
       const r = await api<{ version: number; slug: string }>(`/forms/${id}/publish`, { method: "POST" });
       setSlug(r.slug);
@@ -273,6 +312,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
         status={readOnly ? <span className="hidden text-sm text-[var(--muted)] md:inline">Hanya lihat</span> : <SaveStatus status={status} />}
         actions={
           <>
+            <Peers />
             {!readOnly && (
               <ThemeMenu
                 theme={doc.theme}
@@ -292,10 +332,10 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
             )}
             {!readOnly && (
               <>
-                <button className="icon-btn hidden sm:inline-flex" onClick={undo} disabled={!past.length} aria-label="Urungkan" title="Urungkan (Ctrl+Z)">
+                <button className="icon-btn hidden sm:inline-flex" onClick={undo} disabled={!canUndo} aria-label="Urungkan" title="Urungkan (Ctrl+Z)">
                   <Undo2 size={20} />
                 </button>
-                <button className="icon-btn hidden sm:inline-flex" onClick={redo} disabled={!future.length} aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)">
+                <button className="icon-btn hidden sm:inline-flex" onClick={redo} disabled={!canRedo} aria-label="Ulangi" title="Ulangi (Ctrl+Shift+Z)">
                   <Redo2 size={20} />
                 </button>
                 <button className="btn btn-primary ml-1 hidden sm:inline-flex" onClick={publish}>
@@ -315,10 +355,10 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
             >
               {(close) => (
                 <>
-                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!past.length} onClick={() => (undo(), close())}>
+                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!canUndo} onClick={() => (undo(), close())}>
                     <Undo2 size={18} className="text-[var(--muted)]" /> Urungkan
                   </button>
-                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!future.length} onClick={() => (redo(), close())}>
+                  <button className={`menu-item sm:hidden ${readOnly ? "hidden" : ""}`} disabled={!canRedo} onClick={() => (redo(), close())}>
                     <Redo2 size={18} className="text-[var(--muted)]" /> Ulangi
                   </button>
                   <button
@@ -345,8 +385,11 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
 
       {status === "conflict" && (
         <div role="alert" className="mx-auto mt-4 max-w-[770px] px-2 sm:px-4">
-          <p className="rounded-lg bg-amber-100 px-4 py-3 text-sm text-amber-900">
-            Formulir ini diubah di tab atau perangkat lain. Muat ulang halaman untuk melanjutkan.
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-amber-100 px-4 py-3 text-sm text-amber-900">
+            <span className="flex-1">Formulir ini diubah di tab atau perangkat lain. Muat ulang halaman untuk melanjutkan.</span>
+            <button className="btn btn-primary" onClick={() => window.location.reload()}>
+              Muat ulang
+            </button>
           </p>
         </div>
       )}
@@ -405,6 +448,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
                       >
                         <div className="h-2.5 bg-[var(--brand)]" />
                         {activeId === section.id && <span className="absolute bottom-0 left-0 top-2.5 w-1.5 bg-[var(--focus)]" />}
+                        <PeerMarker id={section.id} labelTop="top-3.5" />
                         <div className="flex gap-2 px-4 pb-5 pt-4 sm:px-6 sm:pb-6 sm:pt-5">
                           <div className="min-w-0 flex-1">
                             {si === 0 ? (
@@ -550,6 +594,7 @@ function SaveStatus({ status }: { status: string }) {
     saving: { icon: <LoaderCircle size={18} className="animate-spin" />, text: "Menyimpan…" },
     saved: { icon: <Cloud size={18} />, text: "Semua perubahan tersimpan" },
     conflict: { icon: <CloudOff size={18} />, text: "Konflik versi", cls: "text-[var(--danger)]" },
+    offline: { icon: <CloudOff size={18} />, text: "Offline: perubahan disinkronkan saat tersambung lagi" },
     error: { icon: <CloudOff size={18} />, text: "Gagal menyimpan", cls: "text-[var(--danger)]" },
   };
   const s = map[status];
