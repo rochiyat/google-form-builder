@@ -28,7 +28,8 @@ formbuilder/
 ├─ packages/form-collab/      pemetaan snapshot editor <-> dokumen Yjs (dipakai web & collab)
 ├─ deploy/Caddyfile           edge proxy: /api -> Go, /collab -> Hocuspocus, lainnya -> Next.js
 ├─ docker/garage/garage.toml  konfigurasi storage Garage
-└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, collab, web
+├─ docker/backup/             backup harian (pg_dump + mirror bucket) dan restore
+└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, collab, backup, web
 ```
 
 ## Menjalankan
@@ -254,11 +255,47 @@ Uji ujung ke ujung (butuh API `AUTH_MODE=dev` dan collab berjalan):
 Satu instance collab cukup untuk satu server. Untuk beberapa instance di belakang load balancer,
 pasang `@hocuspocus/extension-redis` agar dokumen yang sama tersinkron antar instance.
 
+## Backup
+
+Layanan `backup` berjalan setiap hari pukul `BACKUP_AT` (zona `TZ`) dan menulis ke `BACKUP_DIR`
+(default `./backups` di host):
+
+| Isi | Keterangan |
+| --- | --- |
+| `db/formbuilder-<waktu>.dump` | `pg_dump` format custom: semua data, termasuk respons, folder, dan state kolaborasi. Diverifikasi dengan `pg_restore --list` sebelum disimpan. |
+| `files/` | mirror bucket (gambar, file jawaban, export). |
+| `files-deleted/<tanggal>/` | file yang terhapus atau tertimpa di bucket sejak backup sebelumnya. |
+| `last-success` | waktu backup terakhir yang berhasil; pantau agar tidak lebih tua dari 1 hari. |
+
+Dump dan `files-deleted` disimpan `BACKUP_KEEP_DAYS` hari (3 dump terbaru selalu disimpan). Backup di
+disk yang sama dengan server tidak melindungi dari kerusakan disk atau server hilang, jadi isi
+`BACKUP_REMOTE` dan kredensial `RCLONE_CONFIG_OFFSITE_*` (lihat `.env.example`) agar setiap backup
+juga disalin ke storage lain (R2, B2, S3).
+
+```bash
+docker compose run --rm backup once            # backup sekarang (mis. sebelum upgrade)
+docker compose run --rm --entrypoint restore.sh backup list
+```
+
+Restore (menimpa data; wajib `--yes`):
+
+```bash
+docker compose stop api worker collab
+docker compose run --rm --entrypoint restore.sh backup db --yes                    # dump terbaru
+docker compose run --rm --entrypoint restore.sh backup db /backups/db/<file>.dump --yes
+docker compose run --rm --entrypoint restore.sh backup files --yes                 # salin file kembali ke bucket
+docker compose start api worker collab
+```
+
+Restore database berjalan dalam satu transaksi: bila gagal, database tidak berubah. Uji restore
+berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalankan restore dengan
+`-e PGDATABASE=formbuilder_restore`, dan bandingkan jumlah baris.
+
 ## Belum dikerjakan (sesuai roadmap)
 
 | Fase | Item |
 | --- | --- |
-| 4 | Load test endpoint submit, WCAG, i18n, backup, observability (Sentry, OpenTelemetry) |
+| 4 | Load test endpoint submit, WCAG, i18n, observability (Sentry, OpenTelemetry); backup sudah tersedia |
 
 Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.
