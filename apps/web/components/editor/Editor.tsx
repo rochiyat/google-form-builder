@@ -39,6 +39,7 @@ import { newId, newItem, type FormSettings, type ItemType } from "@formbuilder/f
 import { api, ApiError, getMe, type EditableForm } from "@/lib/api";
 import { COLLAB_URL, connectCollab, type Collab } from "@/lib/collab";
 import { useEditor, type Snapshot } from "@/lib/editor-store";
+import { themeStyle } from "@/lib/theme";
 import { HeaderImage } from "@/components/ui/HeaderImage";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
@@ -303,7 +304,7 @@ function EditorView({ id, toast, setToast }: { id: string; toast: string | null;
   return (
     <div
       className="min-h-screen"
-      style={{ background: doc.theme.background, ["--brand" as string]: doc.theme.color }}
+      style={themeStyle(doc.theme)}
     >
       <EditorHeader
         id={id}

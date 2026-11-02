@@ -13,7 +13,7 @@
   --text: #202124;
   --muted: #5f6368;
   --line: #dadce0;
-  --danger: #d93025;
+  --danger: #c5221f; /* kontras ≥ 4.5:1 di atas putih, merah muda, dan latar tema */
 }
 
 body {

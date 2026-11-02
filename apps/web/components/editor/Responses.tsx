@@ -7,6 +7,7 @@ import { api, ApiError, type EditableForm, type ExportJob, type ResponseRow, typ
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
 import { fileNameOf } from "@/lib/upload";
+import { themeStyle } from "@/lib/theme";
 import { EditorHeader } from "./EditorHeader";
 
 const timeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" });
@@ -128,7 +129,7 @@ export function Responses({ id }: { id: string }) {
   const unreleased = rows.filter((r) => r.email && r.score !== null && !r.scoreReleasedAt).length;
 
   return (
-    <div className="min-h-screen" style={{ background: form.theme.background, ["--brand" as string]: form.theme.color }}>
+    <div className="min-h-screen" style={themeStyle(form.theme)}>
       <EditorHeader
         id={id}
         title={form.title}

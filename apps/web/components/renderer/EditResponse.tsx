@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Answers } from "@formbuilder/form-schema";
 import { api, type PublicForm } from "@/lib/api";
+import { themeStyle } from "@/lib/theme";
 import { FormRenderer } from "./FormRenderer";
 
 /** Memuat respons lama memakai token di fragmen URL (#t=…), lalu menampilkan form dalam mode edit. */
@@ -30,7 +31,7 @@ export function EditResponse({ slug, responseId, form }: { slug: string; respons
     return (
       <main
         className="min-h-screen px-2 py-3 sm:px-4 sm:py-6"
-        style={{ background: form.theme.background, ["--brand" as string]: form.theme.color }}
+        style={themeStyle(form.theme)}
       >
         <div className="mx-auto max-w-[640px] overflow-hidden rounded-lg border border-[var(--line)] bg-white">
           <div className="h-2.5 bg-[var(--brand)]" />

@@ -293,6 +293,25 @@ docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 
 Layanan collab dan web belum mengirim ke Sentry/OTel; lognya tetap di stdout container.
 
+## Aksesibilitas
+
+Target WCAG 2.2 level AA. Halaman responden, dashboard, editor, respons, dan login diaudit dengan
+axe-core (aturan WCAG 2.0–2.2 A/AA) tanpa pelanggaran. Yang dijaga di kode:
+
+- Pertanyaan memakai `fieldset`/`legend`; tanda wajib dibacakan "(wajib)", bukan "bintang".
+- Validasi gagal: satu pengumuman ringkas (`role="alert"`), fokus pindah ke pertanyaan pertama yang
+  salah, input ditandai `aria-invalid` dan terhubung ke pesan error lewat `aria-describedby`.
+- Pindah halaman dan selesai mengirim memindahkan fokus ke judul, agar pembaca layar mulai dari atas.
+- Rating bintang mengikuti pola radiogroup ARIA (Tab masuk sekali, panah/Home/End memilih).
+- Warna tema pilihan pemilik otomatis digelapkan secukupnya bila kontrasnya dengan putih < 4.5:1
+  ([lib/theme.ts](apps/web/lib/theme.ts)); warna error `--danger` lolos 4.5:1 di semua latar.
+- Grid memakai header baris/kolom (`th scope`), progress multi-halaman memakai `role="progressbar"`.
+
+Audit ulang setelah mengubah UI: buka halaman, lalu jalankan axe di konsol browser
+(`axe.run(document, { runOnly: ['wcag2a','wcag2aa','wcag21aa','wcag22aa'] })` setelah memuat
+`https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.3/axe.min.js`). axe tidak menangkap semuanya:
+uji juga dengan keyboard saja dan pembaca layar (NVDA/VoiceOver) untuk alur isi dan kirim formulir.
+
 ## Load test
 
 [loadtest/submit.js](loadtest/submit.js) (k6) menguji dua jalur responden sekaligus: membuka formulir
@@ -359,7 +378,7 @@ berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalan
 
 | Fase | Item |
 | --- | --- |
-| 4 | WCAG, i18n; backup, observability API/worker, dan load test sudah tersedia |
+| 4 | i18n; backup, observability API/worker, load test, dan aksesibilitas (WCAG 2.2 AA) sudah tersedia |
 
 Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

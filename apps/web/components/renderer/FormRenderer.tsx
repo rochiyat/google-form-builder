@@ -16,6 +16,7 @@ import { api, ApiError, getMe, loginUrl, type PublicForm, type User } from "@/li
 import { fileNameOf, uploadFile } from "@/lib/upload";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { HeaderImage } from "@/components/ui/HeaderImage";
+import { themeStyle } from "@/lib/theme";
 import { Turnstile, type TurnstileHandle } from "./Turnstile";
 
 type Result = { id: string; message: string; score?: number; maxScore?: number; scorePending?: boolean; editToken?: string };
@@ -39,6 +40,8 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
   const [current, setCurrent] = useState(0);
   const [history, setHistory] = useState<number[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Satu pengumuman untuk pembaca layar saat validasi gagal (bukan satu per pertanyaan).
+  const [alert, setAlert] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -52,6 +55,26 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
     if (needsLogin || settings.collectEmail) getMe().then(setMe);
   }, [needsLogin, settings.collectEmail]);
 
+  // Pindah halaman atau selesai mengirim: fokus ke judul agar pembaca layar mulai dari atas.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    heading.current?.focus();
+  }, [current, result]);
+
+  // setTimeout (bukan requestAnimationFrame): tetap jalan setelah render walau tab di latar belakang.
+  const focusQuestion = (id: string) =>
+    setTimeout(() => {
+      const box = document.getElementById(`q-${id}`);
+      const field = box?.querySelector<HTMLElement>("input, textarea, select, button");
+      box?.scrollIntoView({ behavior: "smooth", block: "center" });
+      field?.focus({ preventScroll: true });
+    }, 0);
+
   const section = schema.sections[current];
   const isLast = nextSectionIndex(schema, current, answers) === -1;
   // Validasi respons diperiksa langsung saat mengetik, seperti Google Forms.
@@ -60,6 +83,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
     const msg = isBlank(a) ? "" : validationMessage(item, a);
     if (msg) setErrors((prev) => ({ ...prev, [item.id]: msg }));
     else if (errors[item.id]) setErrors(({ [item.id]: _, ...rest }) => rest);
+    if (alert && !msg) setAlert(null);
   };
 
   if (!settings.acceptingResponses && !prefilling) {
@@ -88,7 +112,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
   if (result) {
     return (
       <Shell theme={theme}>
-        <TitleCard title={form.title}>
+        <TitleCard title={form.title} headingRef={heading}>
           <p className="mt-4 text-sm">{result.message}</p>
           {result.maxScore !== undefined && (
             <p className="mt-4 inline-block rounded-md bg-[color-mix(in_srgb,var(--brand)_10%,white)] px-4 py-2 font-medium">
@@ -124,9 +148,10 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
     }
     if (askEmail && !email.includes("@")) errs._email = "Email wajib diisi";
     setErrors(errs);
-    const first = Object.keys(errs)[0];
-    if (first) document.getElementById(`q-${first}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    return !first;
+    const ids = Object.keys(errs);
+    setAlert(ids.length ? `${ids.length} pertanyaan perlu diperbaiki sebelum melanjutkan.` : null);
+    if (ids.length) focusQuestion(ids[0]);
+    return !ids.length;
   }
 
   function next() {
@@ -182,8 +207,11 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
         setMe(null); // tampilkan layar login
       } else if (e instanceof ApiError && e.fields) {
         setErrors(e.fields);
+        setAlert(`${Object.keys(e.fields).length} pertanyaan perlu diperbaiki.`);
         const first = schema.sections.findIndex((s) => s.items.some((i) => e.fields![i.id]));
         if (first >= 0) setCurrent(first);
+        const firstId = Object.keys(e.fields)[0];
+        if (firstId) focusQuestion(firstId);
       } else {
         setErrors({ _form: (e as Error).message });
       }
@@ -205,7 +233,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
           <Pencil size={16} className="text-[var(--brand)]" /> Anda sedang mengedit respons yang sudah dikirim.
         </p>
       )}
-      <TitleCard title={current === 0 ? form.title : section.title || form.title}>
+      <TitleCard title={current === 0 ? form.title : section.title || form.title} headingRef={heading}>
         {intro && <p className="mt-3 whitespace-pre-line text-sm leading-relaxed">{intro}</p>}
         {me && (
           <p className="-mx-4 mt-4 border-t border-[var(--line)] px-4 pt-3 text-sm sm:-mx-6 sm:px-6">
@@ -213,7 +241,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
             {settings.collectEmail && <span className="text-[var(--muted)]"> · email akan direkam saat Anda mengirim formulir ini</span>}
           </p>
         )}
-        <p className="-mx-4 mt-4 border-t border-[var(--line)] px-4 pt-3 text-sm text-[var(--danger)] sm:-mx-6 sm:px-6">
+        <p className="-mx-4 mt-4 border-t border-[var(--line)] px-4 pt-3 text-sm text-[var(--danger)] sm:-mx-6 sm:px-6" aria-hidden="true">
           * Menunjukkan pertanyaan yang wajib diisi
         </p>
       </TitleCard>
@@ -221,9 +249,10 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
       {askEmail && (
         <QuestionShell id="_email" error={errors._email}>
           <label htmlFor="email-input" className="block text-base">
-            Email <span className="text-[var(--danger)]">*</span>
+            Email <Required />
           </label>
           <input id="email-input" type="email" autoComplete="email" className="field mt-4 sm:w-1/2" placeholder="Email Anda" value={email}
+            required aria-invalid={!!errors._email} aria-describedby={errors._email ? "q-_email-error" : undefined}
             onChange={(e) => setEmail(e.target.value)} />
         </QuestionShell>
       )}
@@ -236,14 +265,19 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
           </div>
         ) : (
           <QuestionShell key={it.id} id={it.id} error={errors[it.id]}>
-            <fieldset>
+            <fieldset aria-describedby={describedBy(it, errors[it.id])}>
               <legend className="mb-1 text-base">
                 {it.title}
-                {it.required && <span className="text-[var(--danger)]"> *</span>}
+                {it.required && <Required />}
               </legend>
-              {it.description && <p className="mb-2 whitespace-pre-line text-sm text-[var(--muted)]">{it.description}</p>}
+              {it.description && <p id={`q-${it.id}-desc`} className="mb-2 whitespace-pre-line text-sm text-[var(--muted)]">{it.description}</p>}
               <div className="mt-4">
-                <QuestionInput slug={slug} item={it} value={answers[it.id]} onChange={(a) => setAnswer(it, a)} prefilling={prefilling} />
+                <QuestionInput slug={slug} item={it} value={answers[it.id]} onChange={(a) => setAnswer(it, a)} prefilling={prefilling}
+                  a11y={{
+                    "aria-invalid": errors[it.id] ? true : undefined,
+                    "aria-describedby": describedBy(it, errors[it.id]),
+                    "aria-required": it.required || undefined,
+                  }} />
               </div>
             </fieldset>
           </QuestionShell>
@@ -259,9 +293,15 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
         />
       )}
 
+      {alert && (
+        <p role="alert" className="flex items-center gap-2 rounded-lg border border-[var(--danger)] bg-white px-4 py-3 text-sm text-[var(--danger)]">
+          <CircleAlert size={18} aria-hidden="true" /> {alert}
+        </p>
+      )}
+
       {errors._form && (
         <p role="alert" className="flex items-center gap-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-[var(--danger)]">
-          <CircleAlert size={18} /> {errors._form}
+          <CircleAlert size={18} aria-hidden="true" /> {errors._form}
         </p>
       )}
 
@@ -280,8 +320,15 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
           </button>
         </div>
         {settings.showProgress && multiPage && (
-          <div className="flex flex-1 items-center gap-3 text-xs text-[var(--muted)]" aria-label={`Halaman ${history.length + 1} dari ${schema.sections.length}`}>
-            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-black/10 sm:max-w-48">
+          <div className="flex flex-1 items-center gap-3 text-xs text-[var(--muted)]">
+            <div
+              className="h-2.5 flex-1 overflow-hidden rounded-full bg-black/10 sm:max-w-48"
+              role="progressbar"
+              aria-label="Kemajuan pengisian"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
               <div className="h-full rounded-full bg-[var(--brand)] transition-[width]" style={{ width: `${progress}%` }} />
             </div>
             Halaman {history.length + 1} dari {schema.sections.length}
@@ -295,7 +342,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
       <footer className="pb-6 pt-8 text-center text-xs text-[var(--muted)]">
         <p>Jangan pernah mengirimkan sandi melalui formulir ini.</p>
         <p className="mt-2">Konten ini dibuat oleh pemilik formulir, bukan oleh Formbuilder.</p>
-        <p className="mt-4 text-xl font-medium tracking-tight text-gray-500">Formbuilder</p>
+        <p className="mt-4 text-xl font-medium tracking-tight text-[var(--muted)]">Formbuilder</p>
       </footer>
 
       <ConfirmDialog
@@ -312,7 +359,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
 
 function Shell({ children, theme }: { children: ReactNode; theme: FormTheme }) {
   return (
-    <main className="min-h-screen px-2 py-3 sm:px-4 sm:py-6" style={{ background: theme.background, ["--brand" as string]: theme.color }}>
+    <main className="min-h-screen px-2 py-3 sm:px-4 sm:py-6" style={themeStyle(theme)}>
       <div className="mx-auto max-w-[640px] space-y-3">
         {theme.headerImageUrl && <HeaderImage src={theme.headerImageUrl} />}
         {children}
@@ -321,12 +368,22 @@ function Shell({ children, theme }: { children: ReactNode; theme: FormTheme }) {
   );
 }
 
-function TitleCard({ title, children }: { title: string; children?: ReactNode }) {
+function TitleCard({
+  title,
+  children,
+  headingRef,
+}: {
+  title: string;
+  children?: ReactNode;
+  headingRef?: React.Ref<HTMLHeadingElement>;
+}) {
   return (
     <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-white">
       <div className="h-2.5 bg-[var(--brand)]" />
       <div className="px-4 pb-4 pt-4 sm:px-6 sm:pb-5 sm:pt-5">
-        <h1 className="break-words text-[26px] leading-tight sm:text-[32px]">{title}</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="break-words text-[26px] leading-tight outline-none sm:text-[32px]">
+          {title}
+        </h1>
         {children}
       </div>
     </div>
@@ -341,33 +398,47 @@ function QuestionShell({ id, error, children }: { id: string; error?: string; ch
     >
       {children}
       {error && (
-        <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-[var(--danger)]">
-          <CircleAlert size={18} /> {error}
+        <p id={`q-${id}-error`} className="mt-4 flex items-center gap-2 text-sm text-[var(--danger)]">
+          <CircleAlert size={18} aria-hidden="true" /> {error}
         </p>
       )}
     </div>
   );
 }
 
+/** Tanda wajib: bintang untuk mata, kata "wajib" untuk pembaca layar. */
+function Required() {
+  return (
+    <>
+      <span aria-hidden="true" className="text-[var(--danger)]"> *</span>
+      <span className="sr-only"> (wajib)</span>
+    </>
+  );
+}
+
+const describedBy = (it: Item, error?: string) =>
+  [it.description ? `q-${it.id}-desc` : "", error ? `q-${it.id}-error` : ""].filter(Boolean).join(" ") || undefined;
+
 const choiceInput = "h-5 w-5 shrink-0 cursor-pointer accent-[var(--brand)]";
 
 const isBlank = (a: Answer) =>
   !a.text?.trim() && a.number === undefined && !a.choices?.length && !Object.keys(a.grid ?? {}).length && !a.files?.length;
 
-type InputProps = { slug: string; item: Item; value?: Answer; onChange: (a: Answer) => void; prefilling?: boolean };
+type A11y = { "aria-invalid"?: boolean; "aria-describedby"?: string; "aria-required"?: boolean };
+type InputProps = { slug: string; item: Item; value?: Answer; onChange: (a: Answer) => void; prefilling?: boolean; a11y?: A11y };
 
-function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) {
+function QuestionInput({ slug, item, value, onChange, prefilling, a11y }: InputProps) {
   const choices = value?.choices ?? [];
   switch (item.type) {
     case "short_answer": {
       const kind = item.validation?.kind;
-      return <input className="field sm:w-1/2" placeholder="Jawaban Anda" aria-label={item.title} value={value?.text ?? ""}
+      return <input className="field sm:w-1/2" placeholder="Jawaban Anda" aria-label={item.title} value={value?.text ?? ""} {...a11y}
         type={kind === "email" ? "email" : kind === "url" ? "url" : "text"}
         inputMode={kind === "number" ? "decimal" : undefined}
         onChange={(e) => onChange({ text: e.target.value })} />;
     }
     case "paragraph":
-      return <textarea className="field resize-none [field-sizing:content]" rows={1} placeholder="Jawaban Anda" aria-label={item.title}
+      return <textarea className="field resize-none [field-sizing:content]" rows={1} placeholder="Jawaban Anda" aria-label={item.title} {...a11y}
         value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
     case "multiple_choice":
     case "checkboxes": {
@@ -412,7 +483,7 @@ function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) 
     }
     case "dropdown":
       return (
-        <select className="select h-12 w-full sm:w-auto sm:min-w-56" aria-label={item.title} value={choices[0] ?? ""}
+        <select className="select h-12 w-full sm:w-auto sm:min-w-56" aria-label={item.title} value={choices[0] ?? ""} {...a11y}
           onChange={(e) => onChange(e.target.value ? { choices: [e.target.value] } : {})}>
           <option value="">Pilih</option>
           {item.options?.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -448,12 +519,25 @@ function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) 
     }
     case "rating": {
       const max = item.scale?.max ?? 5;
+      // Pola radiogroup ARIA: satu tombol di urutan Tab, panah kiri/kanan memindah pilihan.
+      const pick = (n: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+        onChange({ number: n });
+        e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[n - 1]?.focus();
+      };
+      const selected = value?.number ?? 0;
       return (
-        <div className="flex flex-wrap justify-center gap-1 sm:gap-3" role="radiogroup" aria-label={item.title}>
+        <div className="flex flex-wrap justify-center gap-1 sm:gap-3" role="radiogroup" aria-label={item.title} {...a11y}>
           {Array.from({ length: max }, (_, i) => i + 1).map((n) => {
             const on = value?.number !== undefined && n <= value.number;
             return (
               <button key={n} type="button" role="radio" aria-checked={value?.number === n} aria-label={`${n} bintang`}
+                tabIndex={n === (selected || 1) ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowUp") (e.preventDefault(), pick(Math.min(max, n + 1), e));
+                  else if (e.key === "ArrowLeft" || e.key === "ArrowDown") (e.preventDefault(), pick(Math.max(1, n - 1), e));
+                  else if (e.key === "Home") (e.preventDefault(), pick(1, e));
+                  else if (e.key === "End") (e.preventDefault(), pick(max, e));
+                }}
                 onClick={() => onChange({ number: n })}
                 className="flex flex-col items-center gap-1 rounded p-1 text-sm text-[var(--muted)] hover:bg-black/5">
                 {n}
@@ -478,14 +562,16 @@ function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) 
           <table className="w-full border-separate border-spacing-y-1 text-center text-sm">
             <thead>
               <tr>
-                <th className="sticky left-0 bg-white" />
-                {item.grid?.columns.map((c) => <th key={c.id} className="min-w-16 px-2 py-2 font-normal">{c.label}</th>)}
+                <th className="sticky left-0 bg-white">
+                  <span className="sr-only">Baris</span>
+                </th>
+                {item.grid?.columns.map((c) => <th key={c.id} scope="col" className="min-w-16 px-2 py-2 font-normal">{c.label}</th>)}
               </tr>
             </thead>
             <tbody>
               {item.grid?.rows.map((r) => (
                 <tr key={r.id} className="bg-[#f8f9fa]">
-                  <td className="sticky left-0 rounded-l bg-[#f8f9fa] px-3 py-3 text-left">{r.label}</td>
+                  <th scope="row" className="sticky left-0 rounded-l bg-[#f8f9fa] px-3 py-3 text-left font-normal">{r.label}</th>
                   {item.grid?.columns.map((c, ci, cols) => (
                     <td key={c.id} className={ci === cols.length - 1 ? "rounded-r" : ""}>
                       <input type={multi ? "checkbox" : "radio"} name={`${item.id}-${r.id}`}
@@ -501,9 +587,9 @@ function QuestionInput({ slug, item, value, onChange, prefilling }: InputProps) 
       );
     }
     case "date":
-      return <input type="date" className="field w-full sm:w-56" aria-label={item.title} value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
+      return <input type="date" className="field w-full sm:w-56" aria-label={item.title} value={value?.text ?? ""} {...a11y} onChange={(e) => onChange({ text: e.target.value })} />;
     case "time":
-      return <input type="time" className="field w-full sm:w-40" aria-label={item.title} value={value?.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />;
+      return <input type="time" className="field w-full sm:w-40" aria-label={item.title} value={value?.text ?? ""} {...a11y} onChange={(e) => onChange({ text: e.target.value })} />;
     case "file_upload":
       return prefilling ? (
         <p className="text-sm text-[var(--muted)]">Upload file tidak bisa diisi otomatis.</p>
