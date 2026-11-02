@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { FormSettings } from "@formbuilder/form-schema";
+import { LANGUAGES, type FormSettings, type Language } from "@formbuilder/form-schema";
 import { Switch } from "@/components/ui/Switch";
 
 type Props = {
@@ -60,6 +60,24 @@ export function SettingsPanel({ settings, set }: Props) {
 
       <Group title="Presentasi" desc="Atur tampilan formulir dan pesan untuk responden.">
         {toggle("showProgress", "Tampilkan status progres", "Bilah progres untuk formulir dengan beberapa bagian.")}
+        <Row
+          title="Bahasa formulir"
+          desc="Bahasa tombol, petunjuk, dan pesan validasi untuk responden. Judul dan pertanyaan tetap seperti yang Anda tulis."
+          htmlFor="s-language"
+        >
+          <select
+            id="s-language"
+            className="select"
+            value={settings.language ?? "id"}
+            onChange={(e) => set("language", e.target.value as Language)}
+          >
+            {Object.entries(LANGUAGES).map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Row>
         <div className="py-4">
           <label htmlFor="s-confirm" className="text-sm font-medium">
             Pesan konfirmasi

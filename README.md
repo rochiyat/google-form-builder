@@ -293,6 +293,22 @@ docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 
 Layanan collab dan web belum mengirim ke Sentry/OTel; lognya tetap di stdout container.
 
+## Bahasa (i18n)
+
+Pemilik memilih **Bahasa formulir** di tab Setelan (Bahasa Indonesia atau English). Bahasa ini
+dipakai untuk semua teks bawaan yang dilihat responden, yaitu tombol, petunjuk, tanda wajib, pesan
+validasi di browser maupun dari server, unggah file, dan link edit respons. Atribut `lang` halaman
+juga ikut diatur agar pembaca layar memakai pelafalan yang benar. Judul, pertanyaan, opsi, pesan
+konfirmasi, dan pesan validasi kustom tetap seperti yang ditulis pemilik.
+
+- Teks responden: [packages/form-schema/src/i18n.ts](packages/form-schema/src/i18n.ts). Menambah
+  bahasa berarti menambah satu objek di sana dan satu entri di `LANGUAGES`.
+- Pesan validasi server dibuat dalam bahasa Indonesia, lalu diterjemahkan oleh
+  `formschema.Localize` ([i18n.go](apps/api/internal/formschema/i18n.go)) sebelum dikirim.
+  `TestEveryMessageTranslated` gagal bila ada pesan bawaan baru yang belum diterjemahkan.
+- Antarmuka pemilik (dashboard, editor, respons) dan email (undangan, nilai, notifikasi) masih
+  hanya berbahasa Indonesia.
+
 ## Aksesibilitas
 
 Target WCAG 2.2 level AA. Halaman responden, dashboard, editor, respons, dan login diaudit dengan
@@ -378,7 +394,7 @@ berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalan
 
 | Fase | Item |
 | --- | --- |
-| 4 | i18n; backup, observability API/worker, load test, dan aksesibilitas (WCAG 2.2 AA) sudah tersedia |
+| 4 | Lanjutan: bahasa untuk antarmuka pemilik dan email; Sentry/OTel untuk layanan collab dan web |
 
-Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
+Fase 1–3 selesai. Fase 4 inti selesai: backup, observability API/worker, load test, aksesibilitas (WCAG 2.2 AA), dan bahasa halaman responden. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

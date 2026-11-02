@@ -381,21 +381,21 @@ func (s *Server) submitResponse(c *fiber.Ctx) error {
 			e = strings.TrimSpace(req.Email)
 		}
 		if !strings.Contains(e, "@") {
-			return validationError(c, formschema.FieldErrors{"_email": "Email wajib diisi"})
+			return validationError(c, formschema.Localize(formschema.FieldErrors{"_email": "Email wajib diisi"}, p.Settings.Language))
 		}
 		email = &e
 	}
 
 	res, errs := formschema.ValidateSubmission(p.Schema, req.Answers)
 	if errs != nil {
-		return validationError(c, errs)
+		return validationError(c, formschema.Localize(errs, p.Settings.Language))
 	}
 	files, errs, err := s.checkResponseFiles(c, p, res.Answers)
 	if err != nil {
 		return err
 	}
 	if errs != nil {
-		return validationError(c, errs)
+		return validationError(c, formschema.Localize(errs, p.Settings.Language))
 	}
 	id, token, err := s.store.InsertResponse(c.UserContext(), p, store.NewResponse{
 		RespondentID: respondent, Email: email, Result: res, IsQuiz: p.Settings.IsQuiz, Files: files,

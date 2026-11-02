@@ -41,11 +41,12 @@ type ConfirmProps = {
   title: string;
   message: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel = "Batal", onConfirm, onClose }: ConfirmProps) {
   return (
     <Dialog
       open={open}
@@ -54,7 +55,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel, onConfirm, o
       actions={
         <>
           <button className="btn btn-text" onClick={onClose}>
-            Batal
+            {cancelLabel}
           </button>
           <button
             className="btn btn-text"

@@ -99,14 +99,14 @@ func (s *Server) updateResponse(c *fiber.Ctx) error {
 	}
 	res, errs := formschema.ValidateSubmission(p.Schema, req.Answers)
 	if errs != nil {
-		return validationError(c, errs)
+		return validationError(c, formschema.Localize(errs, p.Settings.Language))
 	}
 	files, errs, err := s.checkResponseFiles(c, p, res.Answers)
 	if err != nil {
 		return err
 	}
 	if errs != nil {
-		return validationError(c, errs)
+		return validationError(c, formschema.Localize(errs, p.Settings.Language))
 	}
 	err = s.store.UpdateResponse(c.UserContext(), p, rid, req.Token, store.NewResponse{
 		Result: res, IsQuiz: p.Settings.IsQuiz, Files: files,

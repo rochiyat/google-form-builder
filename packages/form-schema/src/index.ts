@@ -2,6 +2,10 @@
 // Padanan Go: apps/api/internal/formschema/types.go. Sumber kebenaran: ../schema.json.
 // Setiap perubahan di sini WAJIB diikuti perubahan di schema.json dan types.go.
 
+import { respondentText, type Language } from "./i18n";
+
+export * from "./i18n";
+
 export const QUESTION_TYPES = [
   "short_answer",
   "paragraph",
@@ -108,6 +112,8 @@ export interface FormSettings {
   notifyOnResponse?: boolean;
   /** "manual" = skor kuis dirilis pemilik setelah ditinjau; default langsung setelah submit. */
   releaseScore?: "immediate" | "manual";
+  /** Bahasa halaman responden ("id" bawaan). */
+  language?: Language;
 }
 
 export interface FormTheme {
@@ -225,26 +231,27 @@ export function emptyForm(): FormSchema {
  * Pesan error validasi respons untuk jawaban yang sudah terisi ("" = lolos).
  * Cermin dari validateText / cek "count" di validate.go; server tetap memvalidasi ulang.
  */
-export function validationMessage(item: Item, a: Answer): string {
+export function validationMessage(item: Item, a: Answer, lang?: string): string {
   const v = item.validation;
   if (!v) return "";
+  const t = respondentText(lang);
   const msg = (def: string) => v.message || def;
   const out = (n: number, min?: number, max?: number) => (min !== undefined && n < min) || (max !== undefined && n > max);
   if (v.kind === "count") {
     if (item.type !== "checkboxes") return "";
-    return out(a.choices?.length ?? 0, v.min, v.max) ? msg("Jumlah pilihan tidak sesuai") : "";
+    return out(a.choices?.length ?? 0, v.min, v.max) ? msg(t.countMismatch) : "";
   }
   if (item.type !== "short_answer" && item.type !== "paragraph") return "";
   const s = a.text ?? "";
   switch (v.kind) {
     case "number": {
-      const t = s.trim();
-      const n = Number(t);
-      if (!t || !Number.isFinite(n)) return msg("Harus berupa angka");
-      return (v.integer && !Number.isInteger(n)) || out(n, v.min, v.max) ? msg("Angka di luar rentang") : "";
+      const raw = s.trim();
+      const n = Number(raw);
+      if (!raw || !Number.isFinite(n)) return msg(t.mustBeNumber);
+      return (v.integer && !Number.isInteger(n)) || out(n, v.min, v.max) ? msg(t.numberRange) : "";
     }
     case "length":
-      return out([...s].length, v.min, v.max) ? msg("Panjang teks tidak sesuai") : "";
+      return out([...s].length, v.min, v.max) ? msg(t.lengthMismatch) : "";
     case "regex": {
       let re: RegExp;
       try {
@@ -252,16 +259,16 @@ export function validationMessage(item: Item, a: Answer): string {
       } catch {
         return ""; // sintaks RE2 yang tidak dikenal JS: serahkan ke server
       }
-      return re.test(s) ? "" : msg("Format tidak sesuai");
+      return re.test(s) ? "" : msg(t.formatMismatch);
     }
     case "email":
-      return /^[^\s@<>]+@[^\s@<>]+$/.test(s.trim()) ? "" : msg("Email tidak valid");
+      return /^[^\s@<>]+@[^\s@<>]+$/.test(s.trim()) ? "" : msg(t.invalidEmail);
     case "url":
       try {
         const u = new URL(s);
-        return u.protocol === "http:" || u.protocol === "https:" ? "" : msg("URL tidak valid");
+        return u.protocol === "http:" || u.protocol === "https:" ? "" : msg(t.invalidUrl);
       } catch {
-        return msg("URL tidak valid");
+        return msg(t.invalidUrl);
       }
   }
 }
