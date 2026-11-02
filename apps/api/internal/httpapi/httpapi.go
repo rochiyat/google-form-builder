@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/contrib/otelfiber/v2"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/recover"
@@ -19,6 +20,7 @@ import (
 	"github.com/azfirazka/formbuilder/api/internal/config"
 	"github.com/azfirazka/formbuilder/api/internal/formschema"
 	"github.com/azfirazka/formbuilder/api/internal/jobs"
+	"github.com/azfirazka/formbuilder/api/internal/observe"
 	"github.com/azfirazka/formbuilder/api/internal/ratelimit"
 	"github.com/azfirazka/formbuilder/api/internal/store"
 )
@@ -60,7 +62,14 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	})
-	app.Use(recover.New(), requestid.New())
+	// Urutan: requestid dulu (dipakai log), lalu observe (metrik + log akses, juga untuk request
+	// yang panik), lalu recover yang mengubah panic menjadi error.
+	app.Use(requestid.New(), observe.Middleware(), recover.New())
+	if observe.Tracing() {
+		app.Use(otelfiber.Middleware(otelfiber.WithNext(func(c *fiber.Ctx) bool {
+			return c.Path() == "/healthz" || c.Path() == "/metrics"
+		})))
+	}
 	app.Use(cors.New(cors.Config{
 		AllowOrigins:     cfg.WebOrigin,
 		AllowHeaders:     "Content-Type",
@@ -68,6 +77,7 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 	}))
 
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/metrics", observe.MetricsHandler())
 
 	// Layanan collab (Hocuspocus) memuat dan menyimpan dokumen Yjs lewat sini.
 	collab := app.Group("/internal/collab", s.requireCollabSecret)
@@ -394,6 +404,7 @@ func (s *Server) submitResponse(c *fiber.Ctx) error {
 		return err
 	}
 	s.afterSubmit(c.UserContext(), p, id)
+	observe.ResponsesSubmitted.WithLabelValues("new").Inc()
 	out := submitResult(p, id, res)
 	if p.Settings.AllowEditAfterSubmit {
 		out["editToken"] = token
@@ -433,7 +444,9 @@ func (s *Server) errorHandler(c *fiber.Ctx, err error) error {
 		errors.As(err, &ge)
 		return validationError(c, formschema.FieldErrors{ge.QuestionID: ge.Msg})
 	default:
-		slog.Error("request failed", "path", c.Path(), "err", err, "rid", c.Locals("requestid"))
+		rid, _ := c.Locals("requestid").(string)
+		slog.Error("request failed", "path", c.Path(), "err", err, "rid", rid)
+		observe.CaptureError(err, map[string]string{"route": c.Route().Path, "method": c.Method(), "request_id": rid})
 	}
 	return c.Status(code).JSON(fiber.Map{"error": msg})
 }

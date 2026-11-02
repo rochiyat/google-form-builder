@@ -22,6 +22,7 @@ formbuilder/
 │     ├─ internal/blob/       storage S3-compatible (presigned URL)
 │     ├─ internal/jobs/       tugas antrean + pembuat XLSX
 │     ├─ internal/mail/       pengirim email SMTP
+│     ├─ internal/observe/    log akses, metrik Prometheus, Sentry, tracing OpenTelemetry
 │     ├─ internal/migrate/    runner migrasi (format goose)
 │     └─ migrations/          SQL
 ├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
@@ -255,6 +256,42 @@ Uji ujung ke ujung (butuh API `AUTH_MODE=dev` dan collab berjalan):
 Satu instance collab cukup untuk satu server. Untuk beberapa instance di belakang load balancer,
 pasang `@hocuspocus/extension-redis` agar dokumen yang sama tersinkron antar instance.
 
+## Observability
+
+API dan worker menulis log JSON ke stdout. Setiap request tercatat satu baris `"msg":"request"`
+berisi method, pola route, path tanpa query string, status, durasi (`ms`), `rid` (request ID, juga
+dikirim di header `X-Request-ID`), dan IP. Status 4xx dicatat sebagai `WARN`, 5xx sebagai `ERROR`;
+error tak terduga juga dicatat terpisah sebagai `"request failed"` dengan `rid` yang sama.
+
+**Metrik Prometheus** ada di `GET /metrics` pada API (port 8080). Endpoint ini di luar `/api`, jadi
+tidak diteruskan Caddy ke internet; scrape dari jaringan internal Docker (`api:8080/metrics`).
+
+| Metrik | Isi |
+| --- | --- |
+| `formbuilder_http_requests_total{method,route,status}` | jumlah request per pola route |
+| `formbuilder_http_request_duration_seconds{method,route}` | histogram durasi |
+| `formbuilder_responses_submitted_total{kind}` | respons tersimpan (`new`, `edit`) |
+| `go_*`, `process_*` | runtime Go dan proses |
+
+Contoh alert awal: rasio status 5xx > 1% selama 5 menit, p95 `/api/public/forms/:slug/responses`
+> 1 detik, dan file `backups/last-success` lebih tua dari 26 jam.
+
+**Sentry** (`SENTRY_DSN`) menerima error tak terduga dari API (respons 500 dan panic) dan task worker
+yang gagal, dengan tag route dan `request_id` untuk dicocokkan dengan log. Data pribadi tidak dikirim
+(`SendDefaultPII` mati: tanpa IP, cookie, atau isi request). `APP_ENV` dan `APP_VERSION` dipakai
+sebagai environment dan release.
+
+**Tracing OpenTelemetry** aktif bila `OTEL_EXPORTER_OTLP_ENDPOINT` diisi (OTLP/HTTP). Setiap request
+menjadi span, dengan span anak untuk setiap query PostgreSQL (teks SQL dengan placeholder, tanpa
+nilai parameter). Variabel `OTEL_*` standar lain (header, sampler) dibaca langsung oleh SDK. Coba lokal:
+
+```bash
+docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one:1.65.0
+# apps/api/.env: OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318, lalu buka http://localhost:16686
+```
+
+Layanan collab dan web belum mengirim ke Sentry/OTel; lognya tetap di stdout container.
+
 ## Backup
 
 Layanan `backup` berjalan setiap hari pukul `BACKUP_AT` (zona `TZ`) dan menulis ke `BACKUP_DIR`
@@ -295,7 +332,7 @@ berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalan
 
 | Fase | Item |
 | --- | --- |
-| 4 | Load test endpoint submit, WCAG, i18n, observability (Sentry, OpenTelemetry); backup sudah tersedia |
+| 4 | Load test endpoint submit, WCAG, i18n; backup dan observability API/worker sudah tersedia |
 
 Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

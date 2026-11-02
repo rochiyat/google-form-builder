@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/azfirazka/formbuilder/api/internal/app"
@@ -16,6 +15,7 @@ import (
 	"github.com/azfirazka/formbuilder/api/internal/httpapi"
 	"github.com/azfirazka/formbuilder/api/internal/jobs"
 	"github.com/azfirazka/formbuilder/api/internal/migrate"
+	"github.com/azfirazka/formbuilder/api/internal/observe"
 	"github.com/azfirazka/formbuilder/api/internal/ratelimit"
 	"github.com/azfirazka/formbuilder/api/internal/store"
 	"github.com/azfirazka/formbuilder/api/migrations"
@@ -33,7 +33,20 @@ func main() {
 	}
 	ctx := context.Background()
 
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	shutdownObs, err := observe.Setup(ctx, observe.Config{
+		Service: "formbuilder-api", Version: cfg.Version, Environment: cfg.Environment, SentryDSN: cfg.SentryDSN,
+	})
+	if err != nil {
+		slog.Error("observability", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownObs(sctx)
+	}()
+
+	pool, err := observe.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		slog.Error("db connect", "err", err)
 		os.Exit(1)
@@ -95,6 +108,6 @@ func main() {
 	slog.Info("api listening", "port", cfg.Port, "auth", cfg.AuthMode)
 	if err := srv.Listen(":" + cfg.Port); err != nil {
 		slog.Error("listen", "err", err)
-		os.Exit(1)
+		return
 	}
 }

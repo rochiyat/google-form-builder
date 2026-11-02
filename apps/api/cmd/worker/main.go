@@ -8,13 +8,15 @@ import (
 	"os"
 	_ "time/tzdata" // zona waktu (TZ) untuk kolom Waktu di XLSX, juga di image tanpa tzdata
 
+	"time"
+
 	"github.com/hibiken/asynq"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/azfirazka/formbuilder/api/internal/app"
 	"github.com/azfirazka/formbuilder/api/internal/config"
 	"github.com/azfirazka/formbuilder/api/internal/jobs"
+	"github.com/azfirazka/formbuilder/api/internal/observe"
 	"github.com/azfirazka/formbuilder/api/internal/store"
 )
 
@@ -30,7 +32,19 @@ func main() {
 	}
 	ctx := context.Background()
 
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	shutdownObs, err := observe.Setup(ctx, observe.Config{
+		Service: "formbuilder-worker", Version: cfg.Version, Environment: cfg.Environment, SentryDSN: cfg.SentryDSN,
+	})
+	if err != nil {
+		fail("observability", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownObs(sctx)
+	}()
+
+	pool, err := observe.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		fail("db connect", err)
 	}
@@ -63,11 +77,12 @@ func main() {
 		Logger:      slogLogger{},
 		ErrorHandler: asynq.ErrorHandlerFunc(func(ctx context.Context, t *asynq.Task, err error) {
 			slog.Error("task gagal", "type", t.Type(), "err", err)
+			observe.CaptureError(err, map[string]string{"task": t.Type()})
 		}),
 	})
 	slog.Info("worker berjalan")
 	if err := srv.Run(w.Mux()); err != nil { // berhenti rapi saat SIGTERM/SIGINT
-		fail("worker", err)
+		slog.Error("worker", "err", err)
 	}
 }
 

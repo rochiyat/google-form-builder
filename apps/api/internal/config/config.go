@@ -49,6 +49,11 @@ type Config struct {
 	// Jeda sebelum email ringkasan respons baru dikirim; respons selama jeda digabung jadi satu email.
 	NotifyDelay time.Duration
 
+	// Observability. SentryDSN kosong = Sentry nonaktif; tracing OTLP diatur lewat env OTEL_* standar.
+	SentryDSN   string
+	Environment string // mis. production, staging, development
+	Version     string // versi rilis, dikirim ke Sentry dan atribut trace
+
 	// Rahasia bersama dengan layanan collab untuk endpoint /internal/collab. Kosong = nonaktif.
 	CollabSecret string
 
@@ -93,6 +98,9 @@ func Load() Config {
 		SMTPFrom:           env("SMTP_FROM", "Formbuilder <noreply@localhost>"),
 		NotifyDelay:        duration(env("NOTIFY_DELAY", "2m")),
 		CollabSecret:       os.Getenv("COLLAB_SECRET"),
+		SentryDSN:          os.Getenv("SENTRY_DSN"),
+		Environment:        env("APP_ENV", "development"),
+		Version:            env("APP_VERSION", "dev"),
 	}
 }
 

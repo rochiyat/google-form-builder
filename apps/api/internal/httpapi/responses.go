@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/azfirazka/formbuilder/api/internal/formschema"
+	"github.com/azfirazka/formbuilder/api/internal/observe"
 	"github.com/azfirazka/formbuilder/api/internal/store"
 )
 
@@ -113,6 +114,7 @@ func (s *Server) updateResponse(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	observe.ResponsesSubmitted.WithLabelValues("edit").Inc()
 	s.afterSubmit(c.UserContext(), p, rid)
 	return c.JSON(submitResult(p, rid, res))
 }
