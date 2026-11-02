@@ -58,11 +58,9 @@ func (s *Store) UpdateResponse(ctx context.Context, p *PublicForm, responseID, t
 	}
 	batch := &pgx.Batch{}
 	if aggregated {
-		for qid, a := range old {
-			for _, k := range statKeys(a) {
-				batch.Queue(`UPDATE question_stats SET count = GREATEST(count - 1, 0)
-					WHERE form_id = $1 AND question_id = $2 AND option_id = $3`, p.FormID, qid, k)
-			}
+		for _, k := range sortedStatKeys(old) {
+			batch.Queue(`UPDATE question_stats SET count = GREATEST(count - 1, 0)
+				WHERE form_id = $1 AND question_id = $2 AND option_id = $3`, p.FormID, k.question, k.option)
 		}
 	}
 	score, maxScore := scoreArgs(r)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -399,6 +400,27 @@ func statKeys(a formschema.Answer) []string {
 	return keys
 }
 
+type statKey struct{ question, option string }
+
+// sortedStatKeys mengurutkan baris question_stats yang disentuh satu respons. Semua transaksi
+// yang menulis question_stats (agregasi, edit respons) mengunci baris dalam urutan yang sama ini,
+// sehingga worker yang berjalan paralel tidak saling deadlock. Iterasi map Go berurutan acak.
+func sortedStatKeys(answers formschema.Answers) []statKey {
+	var keys []statKey
+	for qid, a := range answers {
+		for _, k := range statKeys(a) {
+			keys = append(keys, statKey{qid, k})
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].question != keys[j].question {
+			return keys[i].question < keys[j].question
+		}
+		return keys[i].option < keys[j].option
+	})
+	return keys
+}
+
 // Aggregate menambahkan satu respons ke question_stats (tab Ringkasan). Idempoten:
 // respons yang sudah ditandai aggregated_at dilewati, jadi aman di-retry worker.
 func (s *Store) Aggregate(ctx context.Context, responseID string) error {
@@ -418,12 +440,10 @@ func (s *Store) Aggregate(ctx context.Context, responseID string) error {
 		return err
 	}
 	batch := &pgx.Batch{}
-	for qid, a := range answers {
-		for _, k := range statKeys(a) {
-			batch.Queue(`INSERT INTO question_stats (form_id, question_id, option_id, count) VALUES ($1, $2, $3, 1)
-				ON CONFLICT (form_id, question_id, option_id) DO UPDATE SET count = question_stats.count + 1`,
-				formID, qid, k)
-		}
+	for _, k := range sortedStatKeys(answers) {
+		batch.Queue(`INSERT INTO question_stats (form_id, question_id, option_id, count) VALUES ($1, $2, $3, 1)
+			ON CONFLICT (form_id, question_id, option_id) DO UPDATE SET count = question_stats.count + 1`,
+			formID, k.question, k.option)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return err

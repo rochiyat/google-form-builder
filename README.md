@@ -27,6 +27,7 @@ formbuilder/
 │     └─ migrations/          SQL
 ├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
 ├─ packages/form-collab/      pemetaan snapshot editor <-> dokumen Yjs (dipakai web & collab)
+├─ loadtest/submit.js         load test k6 untuk endpoint publik (buka formulir + submit)
 ├─ deploy/Caddyfile           edge proxy: /api -> Go, /collab -> Hocuspocus, lainnya -> Next.js
 ├─ docker/garage/garage.toml  konfigurasi storage Garage
 ├─ docker/backup/             backup harian (pg_dump + mirror bucket) dan restore
@@ -292,6 +293,32 @@ docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 
 Layanan collab dan web belum mengirim ke Sentry/OTel; lognya tetap di stdout container.
 
+## Load test
+
+[loadtest/submit.js](loadtest/submit.js) (k6) menguji dua jalur responden sekaligus: membuka formulir
+(`GET /api/public/forms/:slug`) dan mengirim respons (`POST .../responses`). Jawaban dibuat otomatis dari
+skema formulir. Pakai formulir terbit khusus uji (setiap iterasi menyimpan respons), captcha nonaktif,
+dan uji langsung ke API: lewat Caddy semua VU terlihat satu IP sehingga kena rate limit.
+
+```bash
+docker run --rm -i -e BASE_URL=http://host.docker.internal:8080 -e SLUG=<slug>   -e VIEW_RATE=100 -e SUBMIT_RATE=200 -e DURATION=1m grafana/k6:1.3.0 run - < loadtest/submit.js
+# RESPECT_LIMITS=1: semua request dari satu IP, untuk memastikan rate limit menolak dengan 429
+```
+
+Ambang lulus: gagal < 1%, p95 buka formulir < 300 ms, p95 submit < 800 ms. Hasil lokal (laptop
+pengembangan, satu instance API, PostgreSQL di Docker, formulir 8 pertanyaan, worker berjalan):
+
+| Beban (per detik) | p95 buka | p95 submit | Gagal |
+| --- | --- | --- | --- |
+| 50 buka + 20 submit | 5 ms | 17 ms | 0% |
+| 100 buka + 100 submit | 6 ms | 19 ms | 0% |
+| 100 buka + 200 submit | 7 ms | 31 ms | 0% |
+
+Worker menghitung ringkasan sekitar 250 respons/detik untuk satu formulir. Load test ini menemukan
+deadlock pada agregasi paralel (urutan kunci baris `question_stats` mengikuti urutan acak map Go);
+sudah diperbaiki dan dijaga `TestAggregateConcurrent`. Ukur ulang di server produksi sebelum acara
+besar: angka di atas bukan jaminan kapasitas.
+
 ## Backup
 
 Layanan `backup` berjalan setiap hari pukul `BACKUP_AT` (zona `TZ`) dan menulis ke `BACKUP_DIR`
@@ -332,7 +359,7 @@ berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalan
 
 | Fase | Item |
 | --- | --- |
-| 4 | Load test endpoint submit, WCAG, i18n; backup dan observability API/worker sudah tersedia |
+| 4 | WCAG, i18n; backup, observability API/worker, dan load test sudah tersedia |
 
 Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.
