@@ -68,6 +68,10 @@ Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs
 ## Yang sudah jalan
 
 - Dashboard: buat, buka, hapus (soft delete) form.
+- Folder pribadi di dashboard: buat, ganti nama, hapus (formulir di dalamnya kembali ke "Formulir saya"),
+  pindahkan formulir lewat menu ⋮ > Pindahkan ke…, dan buat formulir langsung di dalam folder yang dibuka.
+  Penempatan bersifat per pengguna: kolaborator bisa menaruh formulir yang dibagikan ke foldernya sendiri
+  tanpa mengubah susunan folder pemilik. Penelusuran mencakup semua folder.
 - Editor: 12 tipe pertanyaan + blok judul, opsi "Lainnya", drag & drop, duplikat, wajib diisi,
   section dengan percabangan "go to section", setelan, warna tema, undo/redo, autosave dengan
   optimistic locking (409 bila form diubah di tab lain).
@@ -254,8 +258,7 @@ pasang `@hocuspocus/extension-redis` agar dokumen yang sama tersinkron antar ins
 
 | Fase | Item |
 | --- | --- |
-| 1 | Folder |
 | 4 | Load test endpoint submit, WCAG, i18n, backup, observability (Sentry, OpenTelemetry) |
 
-Fase 2 dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
+Fase 1, 2, dan 3 selesai. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.

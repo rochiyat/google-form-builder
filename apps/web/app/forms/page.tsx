@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import {
+  ChevronRight,
   EllipsisVertical,
+  Folder as FolderIcon,
+  FolderInput,
+  FolderPlus,
+  Pencil,
   ExternalLink,
   FileText,
   LayoutGrid,
@@ -17,9 +22,10 @@ import {
   LogOut,
   Users,
 } from "lucide-react";
-import { api, getMe, type FormSummary } from "@/lib/api";
+import { api, getMe, type Folder, type FormSummary } from "@/lib/api";
 import { TEMPLATES, type Template } from "@/lib/templates";
 import { UserMenu } from "@/components/auth/UserMenu";
+import { FolderNameDialog, MoveDialog } from "@/components/dashboard/FolderDialogs";
 import { AppLogo } from "@/components/ui/AppLogo";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { Menu } from "@/components/ui/Menu";
@@ -31,8 +37,24 @@ const VIEW_KEY = "fb.forms.view";
 const dateFmt = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" });
 
 export default function FormsPage() {
+  // ?folder= dibaca lewat useSearchParams, yang butuh batas Suspense.
+  return (
+    <Suspense>
+      <Dashboard />
+    </Suspense>
+  );
+}
+
+type FolderDialog = { mode: "create"; moveForm?: FormSummary } | { mode: "rename"; folder: Folder };
+
+function Dashboard() {
   const router = useRouter();
+  const folderParam = useSearchParams().get("folder");
   const [forms, setForms] = useState<FormSummary[] | null>(null);
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null);
+  const [toMove, setToMove] = useState<FormSummary | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<Folder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
@@ -43,6 +65,9 @@ export default function FormsPage() {
   useEffect(() => {
     api<{ forms: FormSummary[] }>("/forms")
       .then((r) => setForms(r.forms))
+      .catch((e) => setError(e.message));
+    api<{ folders: Folder[] }>("/folders")
+      .then((r) => setFolders(r.folders))
       .catch((e) => setError(e.message));
     try {
       if (localStorage.getItem(VIEW_KEY) === "list") setView("list");
@@ -60,10 +85,22 @@ export default function FormsPage() {
     }
   }
 
+  // Folder yang sedang dibuka; folder yang tidak dikenal (dihapus, bukan milik user) = tampilan utama.
+  const folder = folderParam ? (folders?.find((f) => f.id === folderParam) ?? null) : null;
+  const openFolder = (id: string | null) => router.push(id ? `/forms?folder=${id}` : "/forms");
+
+  const reloadFolders = () =>
+    api<{ folders: Folder[] }>("/folders")
+      .then((r) => setFolders(r.folders))
+      .catch((e) => setToast((e as Error).message));
+
   async function create(t: Template) {
     setCreating(t.id);
     try {
-      const { id } = await api<{ id: string }>("/forms", { method: "POST", body: JSON.stringify(t.build()) });
+      const { id } = await api<{ id: string }>("/forms", {
+        method: "POST",
+        body: JSON.stringify({ ...t.build(), folderId: folder?.id }),
+      });
       router.push(`/forms/${id}/edit`);
     } catch (e) {
       setToast((e as Error).message);
@@ -84,6 +121,43 @@ export default function FormsPage() {
     }
   }
 
+  async function move(f: FormSummary, folderId: string | null) {
+    try {
+      await api(`/forms/${f.id}/folder`, { method: "PUT", body: JSON.stringify({ folderId }) });
+      setForms((fs) => fs?.map((x) => (x.id === f.id ? { ...x, folderId } : x)) ?? null);
+      const name = folderId ? folders?.find((d) => d.id === folderId)?.name : "Formulir saya";
+      setToast(`"${f.title || "Formulir tanpa judul"}" dipindahkan ke ${name}`);
+      void reloadFolders();
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  }
+
+  async function saveFolder(name: string) {
+    const d = folderDialog;
+    if (d?.mode === "rename") {
+      await api(`/folders/${d.folder.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+      setFolders((fs) => fs?.map((x) => (x.id === d.folder.id ? { ...x, name } : x)) ?? null);
+      return;
+    }
+    const created = await api<Folder>("/folders", { method: "POST", body: JSON.stringify({ name }) });
+    setFolders((fs) => [...(fs ?? []), created].sort((a, b) => a.name.localeCompare(b.name, "id")));
+    if (d?.moveForm) await move(d.moveForm, created.id);
+    else setToast(`Folder "${name}" dibuat`);
+  }
+
+  async function removeFolder(d: Folder) {
+    try {
+      await api(`/folders/${d.id}`, { method: "DELETE" });
+      setFolders((fs) => fs?.filter((x) => x.id !== d.id) ?? null);
+      setForms((fs) => fs?.map((x) => (x.folderId === d.id ? { ...x, folderId: null } : x)) ?? null);
+      setToast(`Folder "${d.name}" dihapus; formulir di dalamnya kembali ke Formulir saya`);
+      if (folder?.id === d.id) openFolder(null);
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  }
+
   async function remove(f: FormSummary) {
     try {
       await api(`/forms/${f.id}`, { method: "DELETE" });
@@ -94,10 +168,18 @@ export default function FormsPage() {
     }
   }
 
+  // Penelusuran mencakup semua formulir; tanpa penelusuran hanya isi folder yang dibuka
+  // (atau formulir tanpa folder di tampilan utama).
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? forms?.filter((f) => f.title.toLowerCase().includes(q)) : forms;
-  }, [forms, query]);
+    if (q) return forms?.filter((f) => f.title.toLowerCase().includes(q));
+    if (!folders) return null;
+    return forms?.filter((f) => (f.folderId ?? null) === (folder?.id ?? null) || (!folder && !folders.some((d) => d.id === f.folderId)));
+  }, [forms, folders, folder, query]);
+  const folderName = (f: FormSummary) => folders?.find((d) => d.id === f.folderId)?.name;
+  const menu = (f: FormSummary) => (
+    <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} onMove={() => setToMove(f)} />
+  );
 
   return (
     <div className="min-h-screen bg-white">
@@ -129,7 +211,9 @@ export default function FormsPage() {
       {!query && (
         <section className="bg-[#f1f3f4] py-5 sm:py-6">
           <div className="mx-auto max-w-[880px] px-4">
-            <h2 className="mb-3 text-base text-[var(--text)]">Mulai formulir baru</h2>
+            <h2 className="mb-3 truncate text-base text-[var(--text)]">
+              Mulai formulir baru{folder && <> di <b className="font-medium">{folder.name}</b></>}
+            </h2>
             {/* Geser ke samping di layar sempit, seperti galeri template Google Forms. */}
             <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1 sm:gap-4">
               {TEMPLATES.map((t) => (
@@ -157,10 +241,63 @@ export default function FormsPage() {
       )}
 
       <main className="mx-auto max-w-[880px] px-4 py-5 sm:py-6">
-        <div className="mb-3 flex items-center">
-          <h2 className="flex-1 text-base font-medium">
-            {query ? `Hasil untuk "${query}"` : "Formulir terbaru"}
-          </h2>
+        {!query && !folder && folders && folders.length > 0 && (
+          <section className="mb-6" aria-labelledby="folders-heading">
+            <div className="mb-3 flex items-center">
+              <h2 id="folders-heading" className="flex-1 text-base font-medium">
+                Folder
+              </h2>
+              <button className="btn btn-text -mr-2" onClick={() => setFolderDialog({ mode: "create" })}>
+                <FolderPlus size={18} /> Folder baru
+              </button>
+            </div>
+            <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3">
+              {folders.map((d) => (
+                <li key={d.id} className="flex items-center rounded-lg border border-[var(--line)] bg-white pr-1 transition hover:bg-[#f1f3f4]">
+                  <Link href={`/forms?folder=${d.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4">
+                    <FolderIcon size={22} className="shrink-0 text-[var(--muted)]" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{d.name}</span>
+                      <span className="block text-xs text-[var(--muted)]">{d.formCount} formulir</span>
+                    </span>
+                  </Link>
+                  <FolderMenu
+                    folder={d}
+                    onRename={() => setFolderDialog({ mode: "rename", folder: d })}
+                    onDelete={() => setFolderToDelete(d)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div className="mb-3 flex min-h-10 items-center gap-1">
+          {!query && folder ? (
+            <nav aria-label="Lokasi" className="flex min-w-0 flex-1 items-center gap-1 text-base">
+              <Link href="/forms" className="shrink-0 rounded px-1 py-1 text-[var(--muted)] hover:bg-black/5">
+                Formulir saya
+              </Link>
+              <ChevronRight size={18} className="shrink-0 text-[var(--muted)]" />
+              <span className="truncate font-medium" aria-current="page">
+                {folder.name}
+              </span>
+              <FolderMenu
+                folder={folder}
+                onRename={() => setFolderDialog({ mode: "rename", folder })}
+                onDelete={() => setFolderToDelete(folder)}
+              />
+            </nav>
+          ) : (
+            <h2 className="flex-1 text-base font-medium">
+              {query ? `Hasil untuk "${query}"` : folders?.length ? "Formulir tanpa folder" : "Formulir terbaru"}
+            </h2>
+          )}
+          {!query && !folder && folders?.length === 0 && (
+            <button className="icon-btn" onClick={() => setFolderDialog({ mode: "create" })} aria-label="Folder baru" title="Folder baru">
+              <FolderPlus size={20} />
+            </button>
+          )}
           <button
             className="icon-btn"
             onClick={() => changeView(view === "grid" ? "list" : "grid")}
@@ -176,8 +313,16 @@ export default function FormsPage() {
         {shown?.length === 0 && (
           <div className="flex flex-col items-center py-16 text-center text-[var(--muted)]">
             <FileText size={56} strokeWidth={1.2} className="text-gray-300" />
-            <p className="mt-4">{query ? "Tidak ada formulir yang cocok." : "Belum ada formulir."}</p>
-            {!query && <p className="mt-1 text-sm">Klik &quot;Formulir kosong&quot; di atas untuk memulai.</p>}
+            <p className="mt-4">
+              {query ? "Tidak ada formulir yang cocok." : folder ? "Folder ini masih kosong." : "Belum ada formulir."}
+            </p>
+            {!query && (
+              <p className="mt-1 text-sm">
+                {folder
+                  ? "Buat formulir dari template di atas, atau pindahkan formulir lewat menu ⋮ > Pindahkan ke."
+                  : "Klik \"Formulir kosong\" di atas untuk memulai."}
+              </p>
+            )}
           </div>
         )}
 
@@ -197,8 +342,10 @@ export default function FormsPage() {
                   </Link>
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
                     <FormIcon form={f} size={16} />
-                    <span className="min-w-0 flex-1 truncate">{dateFmt.format(new Date(f.updatedAt))}</span>
-                    <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} />
+                    <span className="min-w-0 flex-1 truncate">
+                      {query && folderName(f) ? folderName(f) : dateFmt.format(new Date(f.updatedAt))}
+                    </span>
+                    {menu(f)}
                   </div>
                 </div>
               </li>
@@ -228,12 +375,15 @@ export default function FormsPage() {
                       {statusLabel(f)} · {f.responseCount} respons · {dateFmt.format(new Date(f.updatedAt))}
                       {f.role !== "owner" && <> · milik {f.ownerEmail}</>}
                     </span>
+                    {query && folderName(f) && (
+                      <span className="hidden truncate text-xs text-[var(--muted)] md:block">di {folderName(f)}</span>
+                    )}
                   </span>
                 </Link>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{statusLabel(f)}</span>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{f.responseCount}</span>
                 <span className="hidden text-sm text-[var(--muted)] md:block">{dateFmt.format(new Date(f.updatedAt))}</span>
-                <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} />
+                {menu(f)}
               </li>
             ))}
           </ul>
@@ -248,8 +398,64 @@ export default function FormsPage() {
         onConfirm={() => toDelete && remove(toDelete)}
         onClose={() => setToDelete(null)}
       />
+      <ConfirmDialog
+        open={!!folderToDelete}
+        title="Hapus folder?"
+        message={
+          <>
+            Folder &quot;{folderToDelete?.name}&quot; akan dihapus. Formulir di dalamnya tidak ikut terhapus dan kembali ke
+            Formulir saya.
+          </>
+        }
+        confirmLabel="Hapus"
+        onConfirm={() => folderToDelete && removeFolder(folderToDelete)}
+        onClose={() => setFolderToDelete(null)}
+      />
+      <MoveDialog
+        form={toMove}
+        folders={folders ?? []}
+        onMove={move}
+        onNewFolder={() => {
+          setFolderDialog({ mode: "create", moveForm: toMove ?? undefined });
+          setToMove(null);
+        }}
+        onClose={() => setToMove(null)}
+      />
+      <FolderNameDialog
+        open={!!folderDialog}
+        title={folderDialog?.mode === "rename" ? "Ganti nama folder" : "Folder baru"}
+        initial={folderDialog?.mode === "rename" ? folderDialog.folder.name : ""}
+        confirmLabel={folderDialog?.mode === "rename" ? "Simpan" : "Buat"}
+        onSubmit={saveFolder}
+        onClose={() => setFolderDialog(null)}
+      />
       <Snackbar message={toast} onClose={() => setToast(null)} />
     </div>
+  );
+}
+
+function FolderMenu({ folder, onRename, onDelete }: { folder: Folder; onRename: () => void; onDelete: () => void }) {
+  return (
+    <Menu
+      trigger={({ toggle }) => (
+        <button className="icon-btn h-9 w-9" onClick={toggle} aria-label={`Opsi folder ${folder.name}`}>
+          <EllipsisVertical size={18} />
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          <button className="menu-item" onClick={() => (close(), onRename())}>
+            <Pencil size={18} className="text-[var(--muted)]" />
+            Ganti nama
+          </button>
+          <button className="menu-item" onClick={() => (close(), onDelete())}>
+            <Trash2 size={18} className="text-[var(--muted)]" />
+            Hapus folder
+          </button>
+        </>
+      )}
+    </Menu>
   );
 }
 
@@ -265,7 +471,17 @@ function FormIcon({ form, size }: { form: FormSummary; size: number }) {
   );
 }
 
-function FormMenu({ form, onDelete, onLeave }: { form: FormSummary; onDelete: () => void; onLeave: () => void }) {
+function FormMenu({
+  form,
+  onDelete,
+  onLeave,
+  onMove,
+}: {
+  form: FormSummary;
+  onDelete: () => void;
+  onLeave: () => void;
+  onMove: () => void;
+}) {
   return (
     <Menu
       trigger={({ toggle }) => (
@@ -286,6 +502,10 @@ function FormMenu({ form, onDelete, onLeave }: { form: FormSummary; onDelete: ()
               Buka formulir publik
             </a>
           )}
+          <button className="menu-item" onClick={() => (close(), onMove())}>
+            <FolderInput size={18} className="text-[var(--muted)]" />
+            Pindahkan ke…
+          </button>
           {form.role === "owner" ? (
             <button
               className="menu-item"

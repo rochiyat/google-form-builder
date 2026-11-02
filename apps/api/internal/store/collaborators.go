@@ -111,6 +111,11 @@ func (s *Store) RemoveCollaborator(ctx context.Context, formID, actorID, userID 
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	if err != nil {
+		return err
+	}
+	// Akses dicabut: keluarkan juga dari folder pribadi orang itu.
+	_, err = s.db.Exec(ctx, `DELETE FROM form_placements WHERE form_id = $1 AND user_id = $2`, formID, userID)
 	return err
 }
 

@@ -53,6 +53,7 @@ type FormSummary struct {
 	Status        string    `json:"status"`
 	Role          string    `json:"role"` // peran user yang meminta: owner | editor | viewer
 	OwnerEmail    string    `json:"ownerEmail"`
+	FolderID      *string   `json:"folderId"` // folder milik user yang meminta; nil = tanpa folder
 	ResponseCount int       `json:"responseCount"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
@@ -148,7 +149,8 @@ func (s *Store) ListForms(ctx context.Context, userID string) ([]FormSummary, er
 		       (SELECT count(*) FROM responses r WHERE r.form_id = f.id),
 		       CASE WHEN f.owner_id = $1 THEN 'owner'
 		            ELSE (SELECT p.role FROM form_permissions p WHERE p.form_id = f.id AND p.user_id = $1) END,
-		       (SELECT u.email FROM users u WHERE u.id = f.owner_id)
+		       (SELECT u.email FROM users u WHERE u.id = f.owner_id),
+		       (SELECT fp.folder_id FROM form_placements fp WHERE fp.user_id = $1 AND fp.form_id = f.id)
 		FROM forms f
 		WHERE f.deleted_at IS NULL
 		  AND (f.owner_id = $1 OR EXISTS (SELECT 1 FROM form_permissions p WHERE p.form_id = f.id AND p.user_id = $1))
@@ -159,7 +161,7 @@ func (s *Store) ListForms(ctx context.Context, userID string) ([]FormSummary, er
 	out := []FormSummary{}
 	for rows.Next() {
 		var f FormSummary
-		if err := rows.Scan(&f.ID, &f.Title, &f.Slug, &f.Status, &f.UpdatedAt, &f.ResponseCount, &f.Role, &f.OwnerEmail); err != nil {
+		if err := rows.Scan(&f.ID, &f.Title, &f.Slug, &f.Status, &f.UpdatedAt, &f.ResponseCount, &f.Role, &f.OwnerEmail, &f.FolderID); err != nil {
 			return nil, err
 		}
 		out = append(out, f)

@@ -110,6 +110,14 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 	forms.Post("/:id/collaborators", s.rateLimit(30, minute, byUser("share")), s.addCollaborator)
 	forms.Patch("/:id/collaborators/:user", s.updateCollaborator)
 	forms.Delete("/:id/collaborators/:user", s.removeCollaborator)
+	forms.Put("/:id/folder", s.moveForm)
+
+	// Folder pribadi di dashboard.
+	folders := api.Group("/folders", requireLogin, s.rateLimit(120, minute, byUser("folder")))
+	folders.Get("/", s.listFolders)
+	folders.Post("/", s.createFolder)
+	folders.Patch("/:folder", s.renameFolder)
+	folders.Delete("/:folder", s.deleteFolder)
 
 	// Endpoint publik untuk responden.
 	pub := api.Group("/public")
@@ -158,6 +166,7 @@ func (s *Server) listForms(c *fiber.Ctx) error {
 type createFormReq struct {
 	Title       string               `json:"title"`
 	Description string               `json:"description"`
+	FolderID    *string              `json:"folderId"` // buat langsung di dalam folder milik user
 	Schema      *formschema.Form     `json:"schema"`
 	Settings    *formschema.Settings `json:"settings"`
 	Theme       json.RawMessage      `json:"theme"`
@@ -183,9 +192,22 @@ func (s *Server) createForm(c *fiber.Ctx) error {
 	if len(req.Theme) == 0 {
 		req.Theme = json.RawMessage(`{"color":"#673ab7","background":"#f0ebf8","font":"sans"}`)
 	}
+	if req.FolderID != nil {
+		if !uuidRe.MatchString(*req.FolderID) {
+			return store.ErrNotFound
+		}
+		if err := s.store.OwnsFolder(c.UserContext(), userID(c), *req.FolderID); err != nil {
+			return err
+		}
+	}
 	id, err := s.store.CreateForm(c.UserContext(), userID(c), req.Title, req.Description, *req.Schema, *req.Settings, req.Theme)
 	if err != nil {
 		return err
+	}
+	if req.FolderID != nil {
+		if err := s.store.MoveForm(c.UserContext(), userID(c), id, req.FolderID); err != nil {
+			return err
+		}
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id})
 }

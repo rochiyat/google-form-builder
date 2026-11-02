@@ -42,7 +42,16 @@ export interface FormSummary {
   /** Peran user saat ini atas form ini. */
   role: "owner" | "editor" | "viewer";
   ownerEmail: string;
+  /** Folder pribadi user saat ini tempat form ini ditaruh; null = tanpa folder. */
+  folderId: string | null;
   responseCount: number;
+  updatedAt: string;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  formCount: number;
   updatedAt: string;
 }
 
