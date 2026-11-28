@@ -398,8 +398,10 @@ Worker membersihkan storage sekali sehari (tugas `storage:cleanup`, lihat [Worke
 - **Export lama**: file XLSX di `exports/` dan catatannya di tabel `exports` setelah 24 jam. File ini
   hanya dipakai untuk unduhan saat itu.
 
-Aset editor yang diganti (mis. gambar header lama di `forms/<id>/assets/`) belum dibersihkan; semuanya
-ikut terhapus saat formulir dihapus permanen.
+- **Gambar editor yang tidak dipakai lagi**: gambar header dan gambar item di `forms/<id>/assets/` yang
+  berumur lebih dari 24 jam dan tidak muncul di draft, tema, maupun versi terbit mana pun dari formulirnya
+  (mis. gambar header yang sudah diganti atau item gambar yang dihapus). Gambar yang masih dipakai versi
+  terbit lama tetap disimpan. Tenggang 24 jam menutup jeda sebelum autosave dan urungkan di editor.
 
 ---
 
@@ -414,7 +416,7 @@ rate limit. API hanya mengantre, jadi submit tetap ringan:
 | `response:aggregate` | setiap submit | menambah `question_stats`; idempoten lewat `responses.aggregated_at`, aman di-retry |
 | `form:notify` | submit, bila notifikasi aktif | dijadwalkan `NOTIFY_DELAY` (default 2m) dan unik per form, jadi respons beruntun digabung jadi satu email "N respons baru"; isi jawaban tidak ikut dikirim |
 | `trash:purge` | setiap jam (scheduler Asynq di tiap worker; unik per jam) | menghapus permanen formulir yang sudah di Sampah lebih lama dari `TRASH_RETENTION`, termasuk file di storage |
-| `storage:cleanup` | setiap hari | menghapus file jawaban yatim (> 24 jam, tidak dirujuk respons) dan export XLSX beserta catatannya yang berumur > 24 jam |
+| `storage:cleanup` | setiap hari | menghapus file jawaban yatim (> 24 jam, tidak dirujuk respons), export XLSX beserta catatannya yang berumur > 24 jam, dan gambar editor yang tidak dirujuk lagi (> 24 jam) |
 | `export:xlsx` | tombol Unduh → Excel | file disimpan di `exports/<form>/<id>.xlsx`; kolom mengikuti draft terbaru, label opsi dari versi yang diisi responden |
 
 Tanpa `REDIS_URL` (lokal minimal), ringkasan dihitung langsung saat submit, sedangkan notifikasi

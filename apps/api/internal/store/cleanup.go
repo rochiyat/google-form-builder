@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,4 +30,18 @@ func (s *Store) KnownResponseFiles(ctx context.Context, keys []string) (map[stri
 func (s *Store) DeleteOldExports(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := s.db.Exec(ctx, `DELETE FROM exports WHERE created_at < $1`, before)
 	return tag.RowsAffected(), err
+}
+
+// FormContentText mengembalikan draft dan tema formulir beserta skema dan tema semua versi terbitnya
+// sebagai satu teks, untuk memeriksa aset editor mana yang masih dirujuk. exists false bila
+// formulir sudah tidak ada (dihapus permanen).
+func (s *Store) FormContentText(ctx context.Context, formID string) (text string, exists bool, err error) {
+	err = s.db.QueryRow(ctx, `
+		SELECT f.draft_schema::text || f.theme::text || coalesce(
+			(SELECT string_agg(v.schema::text || v.theme::text, '') FROM form_versions v WHERE v.form_id = f.id), '')
+		FROM forms f WHERE f.id = $1`, formID).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return text, err == nil, err
 }
