@@ -5,6 +5,7 @@
 import { respondentText, type Language } from "./i18n";
 
 export * from "./i18n";
+export * from "./shuffle";
 
 export const QUESTION_TYPES = [
   "short_answer",

@@ -5,8 +5,10 @@ import { CircleAlert, FileText, Link2, LoaderCircle, Pencil, Star, Upload, X } f
 import {
   OTHER,
   isQuestion,
+  newSeed,
   nextSectionIndex,
   respondentText,
+  shuffleForm,
   validationMessage,
   type Answer,
   type Answers,
@@ -32,13 +34,19 @@ type Props = {
   onPrefill?: (answers: Answers) => void;
   /** Mode edit respons yang sudah dikirim (token dari link edit). */
   edit?: { responseId: string; token: string };
+  /** Seed urutan acak; dibuat server agar hasil render server dan browser sama. Tanpa seed: acak di browser. */
+  seed?: number;
 };
 
-export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Props) {
-  const { schema, settings, theme } = form;
+export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit, seed }: Props) {
+  const { settings, theme } = form;
   const lang = settings.language ?? "id";
   const t = respondentText(lang);
   const prefilling = !!onPrefill;
+  // Urutan tampilan (bisa diacak). Percabangan tetap dihitung dari form.schema asli agar sama dengan server.
+  const [schema] = useState(() =>
+    prefilling ? form.schema : shuffleForm(form.schema, settings, seed ?? newSeed()),
+  );
   const [answers, setAnswers] = useState<Answers>(initialAnswers ?? {});
   const [email, setEmail] = useState("");
   const [current, setCurrent] = useState(0);
@@ -89,7 +97,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
     }, 0);
 
   const section = schema.sections[current];
-  const isLast = nextSectionIndex(schema, current, answers) === -1;
+  const isLast = nextSectionIndex(form.schema, current, answers) === -1;
   // Validasi respons diperiksa langsung saat mengetik, seperti Google Forms.
   const setAnswer = (item: Item, a: Answer) => {
     setAnswers((prev) => ({ ...prev, [item.id]: a }));
@@ -169,7 +177,7 @@ export function FormRenderer({ slug, form, initialAnswers, onPrefill, edit }: Pr
 
   function next() {
     if (!checkSection()) return;
-    const n = nextSectionIndex(schema, current, answers);
+    const n = nextSectionIndex(form.schema, current, answers);
     if (n === -1) return onPrefill ? onPrefill(answers) : submit();
     setHistory((h) => [...h, current]);
     setCurrent(n);

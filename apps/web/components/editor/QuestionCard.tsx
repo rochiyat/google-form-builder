@@ -260,6 +260,21 @@ export function QuestionCard({ item, sectionIdx }: { item: Item; sectionIdx: num
                     Validasi respons
                   </button>
                 )}
+                {isChoice(item.type) && (
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      edit((it) => {
+                        if (it.shuffle) delete it.shuffle;
+                        else it.shuffle = true;
+                      });
+                      close();
+                    }}
+                  >
+                    <span className="w-5">{item.shuffle && <Check size={18} />}</span>
+                    Acak urutan opsi
+                  </button>
+                )}
               </>
             )}
           </Menu>

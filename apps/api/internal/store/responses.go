@@ -175,3 +175,78 @@ func (s *Store) ScoreMail(ctx context.Context, responseID string) (*ScoreMail, e
 	}
 	return &m, err
 }
+
+// DeleteResponses menghapus respons form (ids kosong = semua) beserta jawabannya, dan mengurangi
+// question_stats untuk respons yang sudah teragregasi. Mengembalikan jumlah yang terhapus dan
+// object key file jawaban agar pemanggil menghapusnya dari storage.
+//
+// Urutan kunci sama dengan Aggregate dan UpdateResponse (baris respons dulu, lalu baris statistik
+// dalam urutan sortedStatKeys), jadi aman berjalan bersamaan dengan worker. Agregasi yang
+// menunggu respons yang sedang dihapus akan menemukan barisnya sudah hilang dan berhenti.
+func (s *Store) DeleteResponses(ctx context.Context, formID, userID string, ids []string) (int, []string, error) {
+	if err := s.Access(ctx, formID, userID, true); err != nil {
+		return 0, nil, err
+	}
+	if ids == nil {
+		ids = []string{} // slice nil dikirim pgx sebagai NULL, dan cardinality(NULL) bukan 0
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var files []string
+	rows, err := tx.Query(ctx, `SELECT f.s3_key FROM response_files f JOIN responses r ON r.id = f.response_id
+		WHERE r.form_id = $1 AND (cardinality($2::uuid[]) = 0 OR r.id = ANY($2::uuid[]))`, formID, ids)
+	if err != nil {
+		return 0, nil, err
+	}
+	if files, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return 0, nil, err
+	}
+
+	rows, err = tx.Query(ctx, `DELETE FROM responses
+		WHERE form_id = $1 AND (cardinality($2::uuid[]) = 0 OR id = ANY($2::uuid[]))
+		RETURNING aggregated_at IS NOT NULL, answers`, formID, ids)
+	if err != nil {
+		return 0, nil, err
+	}
+	counts := map[statKey]int{}
+	deleted := 0
+	for rows.Next() {
+		var aggregated bool
+		var answers formschema.Answers
+		if err := rows.Scan(&aggregated, &answers); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		deleted++
+		if aggregated {
+			for _, k := range sortedStatKeys(answers) {
+				counts[k]++
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+
+	keys := make([]statKey, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sortStatKeys(keys)
+	batch := &pgx.Batch{}
+	for _, k := range keys {
+		batch.Queue(`UPDATE question_stats SET count = GREATEST(count - $4, 0)
+			WHERE form_id = $1 AND question_id = $2 AND option_id = $3`, formID, k.question, k.option, counts[k])
+	}
+	if batch.Len() > 0 {
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return 0, nil, err
+		}
+	}
+	return deleted, files, tx.Commit(ctx)
+}

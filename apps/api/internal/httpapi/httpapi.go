@@ -108,6 +108,8 @@ func New(cfg config.Config, st *store.Store, opt Options) *fiber.App {
 	forms.Post("/:id/publish", s.publishForm)
 	forms.Delete("/:id", s.deleteForm)
 	forms.Get("/:id/responses", s.listResponses)
+	forms.Delete("/:id/responses", s.deleteResponses)
+	forms.Delete("/:id/responses/:response", s.deleteResponses)
 	forms.Get("/:id/summary", s.summary)
 	forms.Post("/:id/assets", s.createAsset)
 	forms.Get("/:id/files", s.downloadFile)

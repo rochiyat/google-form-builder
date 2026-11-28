@@ -66,7 +66,8 @@ cp apps/collab/.env.example apps/collab/.env   # COLLAB_SECRET sama dengan apps/
 pnpm dev:collab
 ```
 
-Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs) dan `pnpm typecheck`.
+Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs), `pnpm test:schema`
+(urutan acak) dan `pnpm typecheck`.
 
 ## Yang sudah jalan
 
@@ -82,10 +83,17 @@ Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs
   disunting orang lain, urungkan hanya untuk perubahan sendiri. Lihat [Kolaborasi real-time](#kolaborasi-real-time).
 - Publish membuat `form_versions` baru; respons selalu merujuk versi yang diisi.
 - Halaman publik SSR: navigasi multi-section mengikuti percabangan, validasi client.
+- Acak urutan: setelan "Acak urutan pertanyaan" (tab Setelan) mengacak pertanyaan di dalam setiap
+  section; blok judul, gambar, dan video tetap di tempatnya. "Acak urutan opsi" (menu ⋮ kartu pilihan
+  ganda, kotak centang, drop-down) mengacak opsi; "Lainnya" tetap terakhir. Urutan dibuat per kunjungan
+  dari seed yang dibuat server (`shuffleForm` di `packages/form-schema`), jadi hasil render server dan
+  browser sama. Percabangan tetap dihitung dari urutan asli, sama dengan server.
 - Server memvalidasi ulang: hanya section yang benar-benar dilalui yang dicek, jawaban dari
   section yang dilewati dibuang, opsi/skala/grid/tanggal/regex/email diverifikasi, skor quiz dihitung.
   Kunci jawaban quiz tidak pernah dikirim ke browser responden.
 - Respons: ringkasan per pertanyaan dari `question_stats`, tabel individual, export CSV dan Excel (XLSX).
+  Pemilik dan Editor bisa menghapus satu respons (ikon sampah di tab Individual) atau semua respons
+  (menu ⋮). Statistik ringkasan ikut dikurangi dan file jawaban dihapus dari storage.
 - Gambar header formulir (menu Tema), upload gambar untuk item gambar, dan pertanyaan "Upload file"
   (batas jumlah, ukuran, dan jenis file). Lihat [Storage](#storage).
 - Validasi respons (menu ⋮ kartu pertanyaan): angka (rentang/bilangan bulat), email, URL, panjang

@@ -412,13 +412,17 @@ func sortedStatKeys(answers formschema.Answers) []statKey {
 			keys = append(keys, statKey{qid, k})
 		}
 	}
+	sortStatKeys(keys)
+	return keys
+}
+
+func sortStatKeys(keys []statKey) {
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].question != keys[j].question {
 			return keys[i].question < keys[j].question
 		}
 		return keys[i].option < keys[j].option
 	})
-	return keys
 }
 
 // Aggregate menambahkan satu respons ke question_stats (tab Ringkasan). Idempoten:

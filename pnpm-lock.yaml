@@ -106,7 +106,11 @@ importers:
         specifier: 13.6.33
         version: 13.6.33
 
-  packages/form-schema: {}
+  packages/form-schema:
+    devDependencies:
+      tsx:
+        specifier: 4.20.5
+        version: 4.20.5
 
 packages:
 

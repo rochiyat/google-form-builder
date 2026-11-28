@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { answersFromParams } from "@formbuilder/form-schema";
+import { answersFromParams, newSeed } from "@formbuilder/form-schema";
 import { api, ApiError, type PublicForm } from "@/lib/api";
 import { FormRenderer } from "@/components/renderer/FormRenderer";
 
@@ -33,5 +33,8 @@ export default async function PublicFormPage({ params, searchParams }: Props) {
   for (const [k, v] of Object.entries(await searchParams)) {
     for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) query.append(k, x);
   }
-  return <FormRenderer slug={slug} form={form} initialAnswers={answersFromParams(form.schema, query)} />;
+  // Seed dibuat per kunjungan di server, jadi urutan acak sama saat hydration dan tidak "meloncat".
+  return (
+    <FormRenderer slug={slug} form={form} initialAnswers={answersFromParams(form.schema, query)} seed={newSeed()} />
+  );
 }

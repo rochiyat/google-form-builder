@@ -1,9 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Eye, FileSpreadsheet, FileText, Inbox, LoaderCircle, Mail, Sheet } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  EllipsisVertical,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Inbox,
+  LoaderCircle,
+  Mail,
+  Sheet,
+  Trash2,
+} from "lucide-react";
 import { OTHER, isQuestion, type Answer, type Item } from "@formbuilder/form-schema";
 import { api, ApiError, type EditableForm, type ExportJob, type ResponseRow, type Stat } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui/Dialog";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
 import { fileNameOf } from "@/lib/upload";
@@ -23,21 +37,37 @@ export function Responses({ id }: { id: string }) {
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
+  // "all" = hapus semua respons; selain itu ID satu respons.
+  const [toDelete, setToDelete] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([
-      api<EditableForm>(`/forms/${id}`),
-      api<{ responses: ResponseRow[]; total: number }>(`/forms/${id}/responses?limit=200`),
-      api<{ stats: Stat[] }>(`/forms/${id}/summary`),
-    ])
-      .then(([f, r, s]) => {
-        setForm(f);
+  const loadResponses = useCallback(
+    () =>
+      Promise.all([
+        api<{ responses: ResponseRow[]; total: number }>(`/forms/${id}/responses?limit=200`),
+        api<{ stats: Stat[] }>(`/forms/${id}/summary`),
+      ]).then(([r, s]) => {
         setRows(r.responses);
         setTotal(r.total);
         setStats(s.stats);
-      })
-      .catch((e) => setError(e.message));
-  }, [id]);
+      }),
+    [id],
+  );
+
+  useEffect(() => {
+    Promise.all([api<EditableForm>(`/forms/${id}`).then(setForm), loadResponses()]).catch((e) => setError(e.message));
+  }, [id, loadResponses]);
+
+  async function removeResponses(target: string) {
+    try {
+      const path = target === "all" ? `/forms/${id}/responses` : `/forms/${id}/responses/${target}`;
+      const { deleted } = await api<{ deleted: number }>(path, { method: "DELETE" });
+      await loadResponses();
+      setIndex((i) => Math.max(0, Math.min(i, rows.length - deleted - 1)));
+      setToast(deleted === 1 ? "Respons dihapus" : `${deleted} respons dihapus`);
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  }
 
   // Catatan: label diambil dari draft terbaru. Untuk akurasi penuh, ambil skema per version_id.
   const questions = useMemo(
@@ -167,6 +197,22 @@ export function Responses({ id }: { id: string }) {
                 </>
               )}
             </Menu>
+            {canGrade && (
+              <Menu
+                align="right"
+                trigger={({ toggle }) => (
+                  <button className="icon-btn" onClick={toggle} disabled={!rows.length} aria-label="Opsi respons lainnya" title="Lainnya">
+                    <EllipsisVertical size={20} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <button className="menu-item" onClick={() => (close(), setToDelete("all"))}>
+                    <Trash2 size={18} className="text-[var(--muted)]" /> Hapus semua respons
+                  </button>
+                )}
+              </Menu>
+            )}
           </div>
           {canGrade && form.settings.isQuiz && form.settings.releaseScore === "manual" && unreleased > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[color-mix(in_srgb,var(--brand)_8%,white)] px-3 py-2 text-sm">
@@ -244,7 +290,8 @@ export function Responses({ id }: { id: string }) {
 
         {total > 0 && tab === "individual" && row && (
           <>
-            <div className="card flex items-center justify-center gap-2 py-2 sm:py-2">
+            <div className="card flex items-center gap-2 py-2 sm:py-2">
+              <span className="flex-1" />
               <button className="icon-btn" onClick={() => setIndex((i) => i - 1)} disabled={index === 0} aria-label="Respons sebelumnya">
                 <ChevronLeft size={20} />
               </button>
@@ -254,6 +301,13 @@ export function Responses({ id }: { id: string }) {
               <button className="icon-btn" onClick={() => setIndex((i) => i + 1)} disabled={index >= rows.length - 1} aria-label="Respons berikutnya">
                 <ChevronRight size={20} />
               </button>
+              <span className="flex flex-1 justify-end">
+                {canGrade && (
+                  <button className="icon-btn" onClick={() => setToDelete(row.id)} aria-label="Hapus respons ini" title="Hapus respons">
+                    <Trash2 size={20} />
+                  </button>
+                )}
+              </span>
             </div>
             <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-white">
               <div className="h-2.5 bg-[var(--brand)]" />
@@ -314,6 +368,18 @@ export function Responses({ id }: { id: string }) {
           </>
         )}
       </main>
+      <ConfirmDialog
+        open={!!toDelete}
+        title={toDelete === "all" ? "Hapus semua respons?" : "Hapus respons ini?"}
+        message={
+          toDelete === "all"
+            ? `${total} respons beserta file yang diunggah responden akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.`
+            : "Respons ini beserta file yang diunggah akan dihapus permanen. Tindakan ini tidak bisa dibatalkan."
+        }
+        confirmLabel="Hapus"
+        onConfirm={() => toDelete && removeResponses(toDelete)}
+        onClose={() => setToDelete(null)}
+      />
       <Snackbar message={toast} onClose={closeToast} />
     </div>
   );

@@ -10,6 +10,7 @@
     "build:web": "pnpm --filter web build",
     "test:api": "cd apps/api && go test ./...",
     "test:collab": "pnpm --filter collab test",
+    "test:schema": "pnpm --filter @formbuilder/form-schema test",
     "typecheck": "pnpm --filter web typecheck"
   }
 }

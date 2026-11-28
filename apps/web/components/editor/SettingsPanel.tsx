@@ -60,6 +60,11 @@ export function SettingsPanel({ settings, set }: Props) {
 
       <Group title="Presentasi" desc="Atur tampilan formulir dan pesan untuk responden.">
         {toggle("showProgress", "Tampilkan status progres", "Bilah progres untuk formulir dengan beberapa bagian.")}
+        {toggle(
+          "shuffleQuestions",
+          "Acak urutan pertanyaan",
+          "Urutan pertanyaan diacak di dalam setiap bagian. Judul, gambar, dan video tetap di tempatnya.",
+        )}
         <Row
           title="Bahasa formulir"
           desc="Bahasa tombol, petunjuk, dan pesan validasi untuk responden. Judul dan pertanyaan tetap seperti yang Anda tulis."

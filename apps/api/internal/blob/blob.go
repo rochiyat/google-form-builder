@@ -124,3 +124,23 @@ func (s *Store) Stat(ctx context.Context, key string) (Info, error) {
 	}
 	return Info{Size: o.Size, ContentType: o.ContentType}, nil
 }
+
+// Remove menghapus objek (mis. file jawaban dari respons yang dihapus). Objek yang sudah tidak ada
+// tidak dianggap error.
+func (s *Store) Remove(ctx context.Context, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	ch := make(chan minio.ObjectInfo, len(keys))
+	for _, k := range keys {
+		ch <- minio.ObjectInfo{Key: k}
+	}
+	close(ch)
+	var first error
+	for e := range s.client.RemoveObjects(ctx, s.bucket, ch, minio.RemoveObjectsOptions{}) {
+		if e.Err != nil && minio.ToErrorResponse(e.Err).StatusCode != http.StatusNotFound && first == nil {
+			first = fmt.Errorf("hapus %s: %w", e.ObjectName, e.Err)
+		}
+	}
+	return first
+}

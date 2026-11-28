@@ -175,3 +175,34 @@ func (s *Server) releaseScores(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"released": len(ids)})
 }
+
+// deleteResponses: DELETE /forms/:id/responses/:response menghapus satu respons;
+// DELETE /forms/:id/responses (tanpa ID) menghapus semua respons formulir. Hanya pemilik dan Editor.
+func (s *Server) deleteResponses(c *fiber.Ctx) error {
+	id, err := formID(c)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	if c.Params("response") != "" {
+		rid, err := responseID(c)
+		if err != nil {
+			return err
+		}
+		ids = []string{rid}
+	}
+	n, files, err := s.store.DeleteResponses(c.UserContext(), id, userID(c), ids)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 1 && n == 0 {
+		return store.ErrNotFound
+	}
+	// Respons sudah terhapus; file yang gagal dihapus hanya tercatat di log (tidak ada lagi yang merujuknya).
+	if s.blob != nil && len(files) > 0 {
+		if err := s.blob.Remove(c.UserContext(), files); err != nil {
+			slog.Error("hapus file respons gagal", "err", err, "form", id, "files", len(files))
+		}
+	}
+	return c.JSON(fiber.Map{"deleted": n})
+}
