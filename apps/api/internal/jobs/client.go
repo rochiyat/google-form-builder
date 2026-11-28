@@ -19,6 +19,7 @@ const (
 	TypeScoreMail = "response:score"
 	TypeShareMail = "form:shared"
 	TypePurge     = "trash:purge"
+	TypeCleanup   = "storage:cleanup"
 )
 
 type sharePayload struct {

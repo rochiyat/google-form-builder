@@ -36,6 +36,7 @@ func (w *Worker) Mux() *asynq.ServeMux {
 	mux.HandleFunc(TypeScoreMail, w.scoreMail)
 	mux.HandleFunc(TypeShareMail, w.shareMail)
 	mux.HandleFunc(TypePurge, w.purgeTrash)
+	mux.HandleFunc(TypeCleanup, w.cleanupStorage)
 	return mux
 }
 

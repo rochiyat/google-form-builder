@@ -200,3 +200,18 @@ func (s *Store) RemoveForm(ctx context.Context, formID string) error {
 	}
 	return nil
 }
+
+// Walk memanggil fn untuk setiap objek berawalan prefix (mis. saat membersihkan file lama).
+func (s *Store) Walk(ctx context.Context, prefix string, fn func(key string, modified time.Time) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // hentikan listing bila fn berhenti lebih awal
+	for o := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if o.Err != nil {
+			return o.Err
+		}
+		if err := fn(o.Key, o.LastModified); err != nil {
+			return err
+		}
+	}
+	return nil
+}

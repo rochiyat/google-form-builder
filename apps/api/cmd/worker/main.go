@@ -80,11 +80,16 @@ func main() {
 			observe.CaptureError(err, map[string]string{"task": t.Type()})
 		}),
 	})
-	// Jadwal berkala: kosongkan Sampah dari formulir yang melewati TRASH_RETENTION.
+	// Jadwal berkala: kosongkan Sampah dari formulir yang melewati TRASH_RETENTION, dan bersihkan storage.
 	sched := asynq.NewSchedulerFromRedisClient(rdb, &asynq.SchedulerOpts{Logger: slogLogger{}})
 	purge, purgeOpts := jobs.NewPurgeTask()
 	if _, err := sched.Register(jobs.PurgeSchedule, purge, purgeOpts...); err != nil {
 		fail("jadwal purge", err)
+	}
+	// Bersihkan file jawaban yatim dan export XLSX lama di storage.
+	cleanup, cleanupOpts := jobs.NewCleanupTask()
+	if _, err := sched.Register(jobs.CleanupSchedule, cleanup, cleanupOpts...); err != nil {
+		fail("jadwal cleanup", err)
 	}
 	if err := sched.Start(); err != nil {
 		fail("scheduler", err)
