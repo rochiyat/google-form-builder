@@ -71,7 +71,7 @@ func main() {
 		slog.Warn("SMTP_HOST kosong: email notifikasi tidak dikirim.")
 	}
 
-	w := &jobs.Worker{Store: store.New(pool), Blob: files, Mail: mailer, WebOrigin: cfg.WebOrigin}
+	w := &jobs.Worker{Store: store.New(pool), Blob: files, Mail: mailer, WebOrigin: cfg.WebOrigin, TrashRetention: cfg.TrashRetention}
 	srv := asynq.NewServerFromRedisClient(rdb, asynq.Config{
 		Concurrency: 10,
 		Logger:      slogLogger{},
@@ -80,7 +80,18 @@ func main() {
 			observe.CaptureError(err, map[string]string{"task": t.Type()})
 		}),
 	})
-	slog.Info("worker berjalan")
+	// Jadwal berkala: kosongkan Sampah dari formulir yang melewati TRASH_RETENTION.
+	sched := asynq.NewSchedulerFromRedisClient(rdb, &asynq.SchedulerOpts{Logger: slogLogger{}})
+	purge, purgeOpts := jobs.NewPurgeTask()
+	if _, err := sched.Register(jobs.PurgeSchedule, purge, purgeOpts...); err != nil {
+		fail("jadwal purge", err)
+	}
+	if err := sched.Start(); err != nil {
+		fail("scheduler", err)
+	}
+	defer sched.Shutdown()
+
+	slog.Info("worker berjalan", "trashRetention", cfg.TrashRetention.String())
 	if err := srv.Run(w.Mux()); err != nil { // berhenti rapi saat SIGTERM/SIGINT
 		slog.Error("worker", "err", err)
 	}

@@ -162,3 +162,41 @@ func (s *Store) CopyPrefix(ctx context.Context, from, to string) (int, error) {
 	}
 	return n, nil
 }
+
+// FormPrefixes adalah awalan semua objek milik satu formulir: aset editor (forms/), file jawaban
+// responden (responses/), dan hasil export (exports/). Harus mengikuti key yang dibuat di
+// httpapi/upload.go dan jobs/worker.go.
+func FormPrefixes(formID string) []string {
+	return []string{"forms/" + formID + "/", "responses/" + formID + "/", "exports/" + formID + "/"}
+}
+
+// RemoveForm menghapus semua objek milik formulir yang dihapus permanen.
+func (s *Store) RemoveForm(ctx context.Context, formID string) error {
+	for _, prefix := range FormPrefixes(formID) {
+		ch := make(chan minio.ObjectInfo)
+		var listErr error
+		go func() {
+			defer close(ch)
+			for o := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+				if o.Err != nil {
+					listErr = o.Err
+					return
+				}
+				ch <- o
+			}
+		}()
+		var first error
+		for e := range s.client.RemoveObjects(ctx, s.bucket, ch, minio.RemoveObjectsOptions{}) {
+			if e.Err != nil && first == nil {
+				first = fmt.Errorf("hapus %s: %w", e.ObjectName, e.Err)
+			}
+		}
+		if listErr != nil {
+			return fmt.Errorf("daftar %s: %w", prefix, listErr)
+		}
+		if first != nil {
+			return first
+		}
+	}
+	return nil
+}

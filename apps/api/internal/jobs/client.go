@@ -18,6 +18,7 @@ const (
 	TypeExport    = "export:xlsx"
 	TypeScoreMail = "response:score"
 	TypeShareMail = "form:shared"
+	TypePurge     = "trash:purge"
 )
 
 type sharePayload struct {

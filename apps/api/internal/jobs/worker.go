@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"time"
 
 	"github.com/hibiken/asynq"
 
@@ -23,6 +24,8 @@ type Worker struct {
 	Blob      *blob.Store  // nil = export nonaktif
 	Mail      *mail.Mailer // nil = notifikasi nonaktif
 	WebOrigin string
+	// Formulir di Sampah lebih lama dari ini dihapus permanen oleh tugas trash:purge.
+	TrashRetention time.Duration
 }
 
 func (w *Worker) Mux() *asynq.ServeMux {
@@ -32,6 +35,7 @@ func (w *Worker) Mux() *asynq.ServeMux {
 	mux.HandleFunc(TypeExport, w.export)
 	mux.HandleFunc(TypeScoreMail, w.scoreMail)
 	mux.HandleFunc(TypeShareMail, w.shareMail)
+	mux.HandleFunc(TypePurge, w.purgeTrash)
 	return mux
 }
 

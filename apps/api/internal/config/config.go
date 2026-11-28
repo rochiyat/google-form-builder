@@ -48,6 +48,8 @@ type Config struct {
 	SMTPFrom     string
 	// Jeda sebelum email ringkasan respons baru dikirim; respons selama jeda digabung jadi satu email.
 	NotifyDelay time.Duration
+	// Lama formulir disimpan di Sampah sebelum worker menghapusnya permanen.
+	TrashRetention time.Duration
 
 	// Observability. SentryDSN kosong = Sentry nonaktif; tracing OTLP diatur lewat env OTEL_* standar.
 	SentryDSN   string
@@ -97,6 +99,7 @@ func Load() Config {
 		SMTPPassword:       os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:           env("SMTP_FROM", "Formbuilder <noreply@localhost>"),
 		NotifyDelay:        duration(env("NOTIFY_DELAY", "2m")),
+		TrashRetention:     duration(env("TRASH_RETENTION", "720h")),
 		CollabSecret:       os.Getenv("COLLAB_SECRET"),
 		SentryDSN:          os.Getenv("SENTRY_DSN"),
 		Environment:        env("APP_ENV", "development"),

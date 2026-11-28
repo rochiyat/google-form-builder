@@ -73,8 +73,11 @@ Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs
 
 - Dashboard: buat, buka, hapus form. Hapus memindahkan form ke **Sampah** (ikon sampah di dashboard,
   `/forms/trash`); pemilik bisa memulihkannya dari sana atau lewat "Urungkan" di snackbar. Memulihkan
-  mengembalikan link publik, respons, kolaborator, dan folder. Belum ada hapus permanen atau
-  pengosongan Sampah otomatis.
+  mengembalikan link publik, respons, kolaborator, dan folder. Dari Sampah, pemilik juga bisa
+  **hapus permanen** satu formulir (menu ⋮) atau **Kosongkan Sampah**. Worker mengosongkan Sampah
+  otomatis setiap jam untuk formulir yang sudah lebih lama dari `TRASH_RETENTION` (bawaan `720h` = 30
+  hari). Hapus permanen ikut menghapus respons, versi, statistik, dan semua file formulir di storage
+  (`forms/<id>/`, `responses/<id>/`, `exports/<id>/`).
 - Buat salinan (menu ⋮ kartu formulir): pemilik, Editor, dan Pelihat bisa menyalin. Salinan menjadi
   milik penyalin dengan judul "Salinan dari …", berstatus draf, membawa pertanyaan, setelan, dan tema,
   tanpa respons atau kolaborator, dan masuk ke folder penyalin yang sama. Gambar header dan gambar item
@@ -233,6 +236,7 @@ rate limit. API hanya mengantre, jadi submit tetap ringan:
 | --- | --- | --- |
 | `response:aggregate` | setiap submit | menambah `question_stats`; idempoten lewat `responses.aggregated_at`, aman di-retry |
 | `form:notify` | submit, bila notifikasi aktif | dijadwalkan `NOTIFY_DELAY` (default 2m) dan unik per form, jadi respons beruntun digabung jadi satu email "N respons baru"; isi jawaban tidak ikut dikirim |
+| `trash:purge` | setiap jam (scheduler Asynq di tiap worker; unik per jam) | menghapus permanen formulir yang sudah di Sampah lebih lama dari `TRASH_RETENTION`, termasuk file di storage |
 | `export:xlsx` | tombol Unduh → Excel | file disimpan di `exports/<form>/<id>.xlsx`; kolom mengikuti draft terbaru, label opsi dari versi yang diisi responden |
 
 Tanpa `REDIS_URL` (lokal minimal), ringkasan dihitung langsung saat submit, sedangkan notifikasi
