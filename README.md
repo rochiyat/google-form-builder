@@ -1,75 +1,81 @@
-# Formbuilder
+<h1 align="center">
+  <img src="https://readme-typing-svg.herokuapp.com?font=Inter&weight=700&size=30&duration=3000&pause=1000&color=673AB7&center=true&vCenter=true&random=false&width=620&lines=%F0%9F%93%9D+Formbuilder;Form+builder+setara+Google+Forms;Kolaborasi+real-time+%E2%80%A2+Kuis+%E2%80%A2+Percabangan" alt="Formbuilder" />
+</h1>
 
-Form builder setara Google Forms. Monorepo: **Next.js** (web) + **Go Fiber** (api) + **PostgreSQL**,
-plus layanan **Hocuspocus/Yjs** (collab) untuk penyuntingan bersama secara real-time.
-Rencana lengkap ada di dokumen "Rencana Aplikasi Form Builder".
+<p align="center">
+  <em>Buat formulir, survei, dan kuis, sunting bersama secara real-time, lalu kumpulkan respons<br/>
+  dengan validasi server, ringkasan otomatis, dan export Excel. Self-hosted, cukup satu <code>docker compose up</code>.</em>
+</p>
 
-```
-formbuilder/
-├─ apps/
-│  ├─ web/                    Next.js 15 (App Router) + Tailwind 4 + dnd-kit + Zustand
-│  │  ├─ app/forms/           dashboard
-│  │  ├─ app/forms/[id]/edit  editor (autosave, drag & drop, undo/redo, section, percabangan)
-│  │  ├─ app/forms/[id]/responses  ringkasan + individual + export CSV/XLSX
-│  │  └─ app/f/[slug]/        halaman publik (SSR)
-│  ├─ collab/                 Node + Hocuspocus 4: kolaborasi real-time editor (Yjs)
-│  └─ api/                    Go 1.24 + Fiber v2 + pgx v5
-│     ├─ cmd/api/             entrypoint API
-│     ├─ cmd/worker/          worker antrean Asynq (ringkasan, email, export XLSX)
-│     ├─ internal/formschema/ tipe skema + validasi submission (+ unit test)
-│     ├─ internal/store/      akses PostgreSQL
-│     ├─ internal/httpapi/    router & handler
-│     ├─ internal/blob/       storage S3-compatible (presigned URL)
-│     ├─ internal/jobs/       tugas antrean + pembuat XLSX
-│     ├─ internal/mail/       pengirim email SMTP
-│     ├─ internal/observe/    log akses, metrik Prometheus, Sentry, tracing OpenTelemetry
-│     ├─ internal/migrate/    runner migrasi (format goose)
-│     └─ migrations/          SQL
-├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
-├─ packages/form-collab/      pemetaan snapshot editor <-> dokumen Yjs (dipakai web & collab)
-├─ loadtest/submit.js         load test k6 untuk endpoint publik (buka formulir + submit)
-├─ deploy/Caddyfile           edge proxy: /api -> Go, /collab -> Hocuspocus, lainnya -> Next.js
-├─ docker/garage/garage.toml  konfigurasi storage Garage
-├─ docker/backup/             backup harian (pg_dump + mirror bucket) dan restore
-└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, collab, backup, web
-```
+<p align="center">
+  <a href="https://github.com/rochiyat/google-form-builder/commits/master"><img src="https://img.shields.io/github/last-commit/rochiyat/google-form-builder?style=flat-square&logo=git&logoColor=white&color=673AB7" alt="Last commit" /></a>
+  <img src="https://img.shields.io/github/repo-size/rochiyat/google-form-builder?style=flat-square&logo=github&logoColor=white&color=181717" alt="Repo size" />
+  <img src="https://img.shields.io/badge/WCAG-2.2_AA-2E7D32?style=flat-square" alt="WCAG 2.2 AA" />
+  <img src="https://img.shields.io/badge/Bahasa-ID_%7C_EN-EA4335?style=flat-square&logo=googletranslate&logoColor=white" alt="Bahasa ID dan EN" />
+</p>
 
-## Menjalankan
+<p align="center">
+  <a href="#mulai-cepat">🚀 Mulai cepat</a> •
+  <a href="#fitur">✨ Fitur</a> •
+  <a href="#arsitektur">🏗️ Arsitektur</a> •
+  <a href="#testing">🧪 Testing</a> •
+  <a href="#storage">🗄️ Storage</a> •
+  <a href="#worker">⚙️ Worker</a> •
+  <a href="#backup">💾 Backup</a>
+</p>
 
-**Semua lewat Docker:**
+---
 
-```bash
-cp .env.example .env        # isi SESSION_SECRET dan COLLAB_SECRET (openssl rand -hex 32)
-docker compose up --build
-# buka http://localhost  (lewat Caddy; API & web tidak diekspos langsung)
-```
+<a id="fitur"></a>
+### ✨ Fitur
 
-**Mode development:**
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>🧩 Editor lengkap</h4>
+      12 tipe pertanyaan, section dengan percabangan, drag &amp; drop, undo/redo, tema, dan autosave.
+    </td>
+    <td width="33%" valign="top">
+      <h4>👥 Kolaborasi real-time</h4>
+      Beberapa editor sekaligus lewat Yjs: avatar, penanda kartu, dan urungkan hanya untuk perubahan sendiri.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🎯 Kuis</h4>
+      Kunci jawaban, poin, penilaian manual, dan rilis nilai lewat email.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h4>📊 Respons</h4>
+      Ringkasan per pertanyaan, tabel individual, export CSV &amp; Excel, dan edit respons setelah mengirim.
+    </td>
+    <td valign="top">
+      <h4>🛡️ Aman dari spam</h4>
+      Validasi ulang di server, rate limit Redis, dan Cloudflare Turnstile di setiap submit.
+    </td>
+    <td valign="top">
+      <h4>📎 Upload file</h4>
+      Presigned URL ke storage S3-compatible (Garage, MinIO, R2) dengan batas jumlah, ukuran, dan jenis.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h4>🗂️ Folder &amp; Sampah</h4>
+      Folder pribadi, buat salinan, pulihkan dari Sampah, dan hapus permanen otomatis.
+    </td>
+    <td valign="top">
+      <h4>🔀 Acak urutan</h4>
+      Acak pertanyaan dan opsi per kunjungan, dengan hasil render server dan browser yang sama.
+    </td>
+    <td valign="top">
+      <h4>♿ Aksesibel</h4>
+      WCAG 2.2 AA, diaudit dengan axe-core; halaman responden tersedia dalam Bahasa Indonesia &amp; English.
+    </td>
+  </tr>
+</table>
 
-```bash
-docker compose up -d postgres
-
-# API (migrasi jalan otomatis saat start)
-cd apps/api
-cp .env.example .env        # isi SESSION_SECRET; AUTH_MODE=dev bila belum punya kredensial Google
-go mod tidy
-set -a; . ./.env; set +a; go run ./cmd/api
-# Worker (terminal lain; butuh REDIS_URL): set -a; . ./.env; set +a; go run ./cmd/worker
-
-# Web (terminal lain, dari root repo)
-pnpm install
-cp apps/web/.env.example apps/web/.env.local
-pnpm dev:web
-
-# Collab (terminal lain; opsional, lihat "Kolaborasi real-time")
-cp apps/collab/.env.example apps/collab/.env   # COLLAB_SECRET sama dengan apps/api/.env
-pnpm dev:collab
-```
-
-Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs), `pnpm test:schema`
-(urutan acak) dan `pnpm typecheck`.
-
-## Yang sudah jalan
+<details>
+<summary><b>📋 Daftar fitur lengkap</b></summary>
 
 - Dashboard: buat, buka, hapus form. Hapus memindahkan form ke **Sampah** (ikon sampah di dashboard,
   `/forms/trash`); pemilik bisa memulihkannya dari sana atau lewat "Urungkan" di snackbar. Memulihkan
@@ -126,14 +132,169 @@ Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs
   penilaian manual per pertanyaan di tab Respons, dan rilis nilai "langsung" atau "manual"
   (dikirim lewat email oleh worker).
 
-## Kontrak skema
+</details>
+
+---
+
+### 🛠️ Tech Stack
+
+**Frontend**
+
+![Next.js](https://img.shields.io/badge/Next.js_15-000000?style=flat-square&logo=next.js&logoColor=white)
+![React](https://img.shields.io/badge/React_19-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+![dnd kit](https://img.shields.io/badge/dnd--kit-FF6B6B?style=flat-square&logo=react&logoColor=white)
+![Zustand](https://img.shields.io/badge/Zustand-443E38?style=flat-square&logo=react&logoColor=white)
+
+**Backend**
+
+![Go](https://img.shields.io/badge/Go_1.24-00ADD8?style=flat-square&logo=go&logoColor=white)
+![Fiber](https://img.shields.io/badge/Fiber_v2-00ACD7?style=flat-square&logo=go&logoColor=white)
+![Asynq](https://img.shields.io/badge/Asynq-DC382D?style=flat-square&logo=redis&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=node.js&logoColor=white)
+![Hocuspocus + Yjs](https://img.shields.io/badge/Hocuspocus_%2B_Yjs-6E56CF?style=flat-square)
+
+**Data & Storage**
+
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)
+![S3 Garage](https://img.shields.io/badge/S3_Garage-569A31?style=flat-square&logo=minio&logoColor=white)
+
+**DevOps & Observability**
+
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Caddy](https://img.shields.io/badge/Caddy-1F88C0?style=flat-square&logo=caddy&logoColor=white)
+![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white)
+![Sentry](https://img.shields.io/badge/Sentry-362D59?style=flat-square&logo=sentry&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
+![k6](https://img.shields.io/badge/k6-7D64FF?style=flat-square&logo=k6&logoColor=white)
+![pnpm](https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white)
+
+---
+
+<a id="arsitektur"></a>
+### 🏗️ Arsitektur
+
+```mermaid
+flowchart LR
+    U(["👤 Browser"]) --> C["🌐 Caddy"]
+    C -- "/api" --> A["🐹 API<br/>Go Fiber"]
+    C -- "/collab" --> H["👥 Collab<br/>Hocuspocus"]
+    C -- "/formbuilder" --> S[("🗄️ Garage S3")]
+    C -- "lainnya" --> W["⚛️ Web<br/>Next.js"]
+    W -- "/api" --> A
+    H -- "cek akses & simpan" --> A
+    A --> P[("🐘 PostgreSQL")]
+    A -- "antrean" --> R[("🔴 Redis")]
+    R --> K["⚙️ Worker<br/>Asynq"]
+    K --> P
+    K --> S
+    K -- "SMTP" --> M["✉️ Email"]
+    A --> S
+```
+
+<details>
+<summary><b>📁 Struktur proyek</b></summary>
+
+```
+formbuilder/
+├─ apps/
+│  ├─ web/                    Next.js 15 (App Router) + Tailwind 4 + dnd-kit + Zustand
+│  │  ├─ app/forms/           dashboard
+│  │  ├─ app/forms/[id]/edit  editor (autosave, drag & drop, undo/redo, section, percabangan)
+│  │  ├─ app/forms/[id]/responses  ringkasan + individual + export CSV/XLSX
+│  │  └─ app/f/[slug]/        halaman publik (SSR)
+│  ├─ collab/                 Node + Hocuspocus 4: kolaborasi real-time editor (Yjs)
+│  └─ api/                    Go 1.24 + Fiber v2 + pgx v5
+│     ├─ cmd/api/             entrypoint API
+│     ├─ cmd/worker/          worker antrean Asynq (ringkasan, email, export XLSX)
+│     ├─ internal/formschema/ tipe skema + validasi submission (+ unit test)
+│     ├─ internal/store/      akses PostgreSQL
+│     ├─ internal/httpapi/    router & handler
+│     ├─ internal/blob/       storage S3-compatible (presigned URL)
+│     ├─ internal/jobs/       tugas antrean + pembuat XLSX
+│     ├─ internal/mail/       pengirim email SMTP
+│     ├─ internal/observe/    log akses, metrik Prometheus, Sentry, tracing OpenTelemetry
+│     ├─ internal/migrate/    runner migrasi (format goose)
+│     └─ migrations/          SQL
+├─ packages/form-schema/      kontrak skema: schema.json + tipe TS + logika percabangan
+├─ packages/form-collab/      pemetaan snapshot editor <-> dokumen Yjs (dipakai web & collab)
+├─ loadtest/submit.js         load test k6 untuk endpoint publik (buka formulir + submit)
+├─ deploy/Caddyfile           edge proxy: /api -> Go, /collab -> Hocuspocus, lainnya -> Next.js
+├─ docker/garage/garage.toml  konfigurasi storage Garage
+├─ docker/backup/             backup harian (pg_dump + mirror bucket) dan restore
+└─ docker-compose.yml         caddy, postgres, redis, garage, api, worker, collab, backup, web
+```
+
+</details>
+
+Rencana lengkap ada di dokumen "Rencana Aplikasi Form Builder".
+
+---
+
+<a id="mulai-cepat"></a>
+### 🚀 Mulai cepat
+
+**🐳 Semua lewat Docker**
+
+```bash
+cp .env.example .env        # isi SESSION_SECRET dan COLLAB_SECRET (openssl rand -hex 32)
+docker compose up --build
+# buka http://localhost  (lewat Caddy; API & web tidak diekspos langsung)
+```
+
+**💻 Mode development**
+
+```bash
+docker compose up -d postgres
+
+# API (migrasi jalan otomatis saat start)
+cd apps/api
+cp .env.example .env        # isi SESSION_SECRET; AUTH_MODE=dev bila belum punya kredensial Google
+go mod tidy
+set -a; . ./.env; set +a; go run ./cmd/api
+# Worker (terminal lain; butuh REDIS_URL): set -a; . ./.env; set +a; go run ./cmd/worker
+
+# Web (terminal lain, dari root repo)
+pnpm install
+cp apps/web/.env.example apps/web/.env.local
+pnpm dev:web
+
+# Collab (terminal lain; opsional, lihat "Kolaborasi real-time")
+cp apps/collab/.env.example apps/collab/.env   # COLLAB_SECRET sama dengan apps/api/.env
+pnpm dev:collab
+```
+
+<a id="testing"></a>
+### 🧪 Testing
+
+| Perintah | Isi |
+| --- | --- |
+| `pnpm test:api` | validasi dan percabangan (Go) |
+| `pnpm test:collab` | pemetaan Yjs |
+| `pnpm test:schema` | urutan acak |
+| `pnpm typecheck` | pemeriksaan tipe TypeScript |
+
+Test integrasi API butuh database uji: set `TEST_DATABASE_URL` (mis. database `formbuilder_test`). Test
+pembersihan storage juga butuh bucket S3 **khusus test**, karena pembersihan menyapu seluruh bucket:
+`TEST_S3_ENDPOINT`, `TEST_S3_BUCKET` (mis. `formbuilder-test`), `TEST_S3_ACCESS_KEY`, `TEST_S3_SECRET_KEY`.
+Tanpa variabel itu, test terkait dilewati.
+
+---
+
+<a id="kontrak-skema"></a>
+### 📐 Kontrak skema
 
 `packages/form-schema/schema.json` adalah sumber kebenaran. Padanannya:
 `packages/form-schema/src/index.ts` (TS) dan `apps/api/internal/formschema/types.go` (Go).
 Fungsi percabangan `nextSectionIndex` (TS) dan `NextSection` (Go) **harus identik**.
 Langkah berikutnya: bangkitkan tipe TS dan struct Go dari `schema.json` di CI (mis. `quicktype`).
 
-## Login
+---
+
+<a id="login"></a>
+### 🔐 Login
 
 Login memakai **Google OAuth** (authorization code + PKCE). Setelah login, API membuat sesi di
 tabel `sessions` (yang disimpan hanya hash SHA-256 token) dan memasang cookie `fb_session`
@@ -158,7 +319,10 @@ Halaman publik `/f/:slug` tidak perlu login, kecuali form memakai setelan "Batas
 Test integrasi (provider Google & Turnstile palsu, PostgreSQL & Redis sungguhan):
 `TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... go test ./...`
 
-## Anti-spam
+---
+
+<a id="anti-spam"></a>
+### 🛡️ Anti-spam
 
 **Rate limit (Redis, berlaku untuk semua instance API):**
 
@@ -188,7 +352,10 @@ di Caddyfile (lihat komentar di file).
 
 **Produksi** (`WEB_ORIGIN` https) API menolak start bila `REDIS_URL` atau kunci Turnstile kosong.
 
-## Storage
+---
+
+<a id="storage"></a>
+### 🗄️ Storage
 
 Gambar dan file jawaban disimpan di storage S3-compatible. Docker memakai
 [Garage](https://garagehq.deuxfleurs.fr/); MinIO, AWS S3, atau Cloudflare R2 juga bisa (atur `S3_*`).
@@ -224,10 +391,20 @@ Caddy meneruskan `/formbuilder/*` ke Garage, sehingga presigned URL memakai orig
 web (`S3_PUBLIC_URL` = `WEB_ORIGIN`). Untuk development tanpa Caddy, jalankan Garage dengan port
 lokal dan set `S3_PUBLIC_URL` ke alamat itu; API memasang aturan CORS bucket untuk `WEB_ORIGIN` saat start.
 
-File yatim (diunggah lalu formulir tidak jadi dikirim) belum dibersihkan otomatis; pasang lifecycle
-rule pada prefix `responses/` di storage bila perlu.
+Worker membersihkan storage sekali sehari (tugas `storage:cleanup`, lihat [Worker](#worker)):
 
-## Worker
+- **File jawaban yatim**: file di `responses/` yang berumur lebih dari 24 jam dan tidak dirujuk respons
+  mana pun (responden mengunggah lalu tidak jadi mengirim, atau mengganti file saat mengedit respons).
+- **Export lama**: file XLSX di `exports/` dan catatannya di tabel `exports` setelah 24 jam. File ini
+  hanya dipakai untuk unduhan saat itu.
+
+Aset editor yang diganti (mis. gambar header lama di `forms/<id>/assets/`) belum dibersihkan; semuanya
+ikut terhapus saat formulir dihapus permanen.
+
+---
+
+<a id="worker"></a>
+### ⚙️ Worker
 
 `cmd/worker` memproses antrean [Asynq](https://github.com/hibiken/asynq) di Redis yang sama dengan
 rate limit. API hanya mengantre, jadi submit tetap ringan:
@@ -237,6 +414,7 @@ rate limit. API hanya mengantre, jadi submit tetap ringan:
 | `response:aggregate` | setiap submit | menambah `question_stats`; idempoten lewat `responses.aggregated_at`, aman di-retry |
 | `form:notify` | submit, bila notifikasi aktif | dijadwalkan `NOTIFY_DELAY` (default 2m) dan unik per form, jadi respons beruntun digabung jadi satu email "N respons baru"; isi jawaban tidak ikut dikirim |
 | `trash:purge` | setiap jam (scheduler Asynq di tiap worker; unik per jam) | menghapus permanen formulir yang sudah di Sampah lebih lama dari `TRASH_RETENTION`, termasuk file di storage |
+| `storage:cleanup` | setiap hari | menghapus file jawaban yatim (> 24 jam, tidak dirujuk respons) dan export XLSX beserta catatannya yang berumur > 24 jam |
 | `export:xlsx` | tombol Unduh → Excel | file disimpan di `exports/<form>/<id>.xlsx`; kolom mengikuti draft terbaru, label opsi dari versi yang diisi responden |
 
 Tanpa `REDIS_URL` (lokal minimal), ringkasan dihitung langsung saat submit, sedangkan notifikasi
@@ -246,7 +424,10 @@ Email memakai SMTP (`SMTP_*`; port 465 = TLS langsung, lainnya STARTTLS). Untuk 
 [Mailpit](https://mailpit.axllent.org/) dan set `SMTP_HOST=localhost`, `SMTP_PORT=1025`; email
 terlihat di http://localhost:8025. Kolom waktu XLSX memakai zona `TZ` (default compose: Asia/Jakarta).
 
-## Kolaborasi real-time
+---
+
+<a id="kolaborasi-real-time"></a>
+### 👥 Kolaborasi real-time
 
 Beberapa editor dapat menyunting satu formulir bersamaan, seperti Google Forms:
 
@@ -276,7 +457,10 @@ Uji ujung ke ujung (butuh API `AUTH_MODE=dev` dan collab berjalan):
 Satu instance collab cukup untuk satu server. Untuk beberapa instance di belakang load balancer,
 pasang `@hocuspocus/extension-redis` agar dokumen yang sama tersinkron antar instance.
 
-## Observability
+---
+
+<a id="observability"></a>
+### 📈 Observability
 
 API dan worker menulis log JSON ke stdout. Setiap request tercatat satu baris `"msg":"request"`
 berisi method, pola route, path tanpa query string, status, durasi (`ms`), `rid` (request ID, juga
@@ -312,7 +496,10 @@ docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 
 Layanan collab dan web belum mengirim ke Sentry/OTel; lognya tetap di stdout container.
 
-## Bahasa (i18n)
+---
+
+<a id="bahasa-i18n"></a>
+### 🌐 Bahasa (i18n)
 
 Pemilik memilih **Bahasa formulir** di tab Setelan (Bahasa Indonesia atau English). Bahasa ini
 dipakai untuk semua teks bawaan yang dilihat responden, yaitu tombol, petunjuk, tanda wajib, pesan
@@ -328,7 +515,10 @@ konfirmasi, dan pesan validasi kustom tetap seperti yang ditulis pemilik.
 - Antarmuka pemilik (dashboard, editor, respons) dan email (undangan, nilai, notifikasi) masih
   hanya berbahasa Indonesia.
 
-## Aksesibilitas
+---
+
+<a id="aksesibilitas"></a>
+### ♿ Aksesibilitas
 
 Target WCAG 2.2 level AA. Halaman responden, dashboard, editor, respons, dan login diaudit dengan
 axe-core (aturan WCAG 2.0–2.2 A/AA) tanpa pelanggaran. Yang dijaga di kode:
@@ -347,7 +537,10 @@ Audit ulang setelah mengubah UI: buka halaman, lalu jalankan axe di konsol brows
 `https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.3/axe.min.js`). axe tidak menangkap semuanya:
 uji juga dengan keyboard saja dan pembaca layar (NVDA/VoiceOver) untuk alur isi dan kirim formulir.
 
-## Load test
+---
+
+<a id="load-test"></a>
+### ⚡ Load test
 
 [loadtest/submit.js](loadtest/submit.js) (k6) menguji dua jalur responden sekaligus: membuka formulir
 (`GET /api/public/forms/:slug`) dan mengirim respons (`POST .../responses`). Jawaban dibuat otomatis dari
@@ -373,7 +566,10 @@ deadlock pada agregasi paralel (urutan kunci baris `question_stats` mengikuti ur
 sudah diperbaiki dan dijaga `TestAggregateConcurrent`. Ukur ulang di server produksi sebelum acara
 besar: angka di atas bukan jaminan kapasitas.
 
-## Backup
+---
+
+<a id="backup"></a>
+### 💾 Backup
 
 Layanan `backup` berjalan setiap hari pukul `BACKUP_AT` (zona `TZ`) dan menulis ke `BACKUP_DIR`
 (default `./backups` di host):
@@ -409,7 +605,10 @@ Restore database berjalan dalam satu transaksi: bila gagal, database tidak berub
 berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalankan restore dengan
 `-e PGDATABASE=formbuilder_restore`, dan bandingkan jumlah baris.
 
-## Belum dikerjakan (sesuai roadmap)
+---
+
+<a id="roadmap"></a>
+### 🗺️ Roadmap
 
 | Fase | Item |
 | --- | --- |
@@ -417,3 +616,9 @@ berkala ke database terpisah, misalnya `createdb formbuilder_restore` lalu jalan
 
 Fase 1–3 selesai. Fase 4 inti selesai: backup, observability API/worker, load test, aksesibilitas (WCAG 2.2 AA), dan bahasa halaman responden. Catatan: ringkasan respons memakai label dari draft terbaru. Untuk akurasi penuh setelah pertanyaan
 diubah, ambil skema per `version_id`.
+
+---
+
+<p align="center">
+  <em>⭐ Dibuat oleh <a href="https://github.com/rochiyat">rochiyat</a> — masukan dan kontribusi sangat diterima!</em>
+</p>
