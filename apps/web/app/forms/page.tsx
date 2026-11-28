@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
+  Copy,
   EllipsisVertical,
   Folder as FolderIcon,
   FolderInput,
@@ -57,6 +58,15 @@ function Dashboard() {
   const [folderToDelete, setFolderToDelete] = useState<Folder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | undefined>();
+  const closeToast = useCallback(() => {
+    setToast(null);
+    setToastAction(undefined);
+  }, []);
+  const showToast = (message: string | null, action?: { label: string; onClick: () => void }) => {
+    setToast(message);
+    setToastAction(action);
+  };
   const [creating, setCreating] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("grid");
@@ -89,10 +99,15 @@ function Dashboard() {
   const folder = folderParam ? (folders?.find((f) => f.id === folderParam) ?? null) : null;
   const openFolder = (id: string | null) => router.push(id ? `/forms?folder=${id}` : "/forms");
 
+  const reloadForms = () =>
+    api<{ forms: FormSummary[] }>("/forms")
+      .then((r) => setForms(r.forms))
+      .catch((e) => showToast((e as Error).message));
+
   const reloadFolders = () =>
     api<{ folders: Folder[] }>("/folders")
       .then((r) => setFolders(r.folders))
-      .catch((e) => setToast((e as Error).message));
+      .catch((e) => showToast((e as Error).message));
 
   async function create(t: Template) {
     setCreating(t.id);
@@ -103,7 +118,7 @@ function Dashboard() {
       });
       router.push(`/forms/${id}/edit`);
     } catch (e) {
-      setToast((e as Error).message);
+      showToast((e as Error).message);
       setCreating(null);
     }
   }
@@ -115,9 +130,9 @@ function Dashboard() {
       if (!me) return;
       await api(`/forms/${f.id}/collaborators/${me.id}`, { method: "DELETE" });
       setForms((fs) => fs?.filter((x) => x.id !== f.id) ?? null);
-      setToast(`Anda keluar dari "${f.title}"`);
+      showToast(`Anda keluar dari "${f.title}"`);
     } catch (e) {
-      setToast((e as Error).message);
+      showToast((e as Error).message);
     }
   }
 
@@ -126,10 +141,10 @@ function Dashboard() {
       await api(`/forms/${f.id}/folder`, { method: "PUT", body: JSON.stringify({ folderId }) });
       setForms((fs) => fs?.map((x) => (x.id === f.id ? { ...x, folderId } : x)) ?? null);
       const name = folderId ? folders?.find((d) => d.id === folderId)?.name : "Formulir saya";
-      setToast(`"${f.title || "Formulir tanpa judul"}" dipindahkan ke ${name}`);
+      showToast(`"${f.title || "Formulir tanpa judul"}" dipindahkan ke ${name}`);
       void reloadFolders();
     } catch (e) {
-      setToast((e as Error).message);
+      showToast((e as Error).message);
     }
   }
 
@@ -143,7 +158,7 @@ function Dashboard() {
     const created = await api<Folder>("/folders", { method: "POST", body: JSON.stringify({ name }) });
     setFolders((fs) => [...(fs ?? []), created].sort((a, b) => a.name.localeCompare(b.name, "id")));
     if (d?.moveForm) await move(d.moveForm, created.id);
-    else setToast(`Folder "${name}" dibuat`);
+    else showToast(`Folder "${name}" dibuat`);
   }
 
   async function removeFolder(d: Folder) {
@@ -151,10 +166,10 @@ function Dashboard() {
       await api(`/folders/${d.id}`, { method: "DELETE" });
       setFolders((fs) => fs?.filter((x) => x.id !== d.id) ?? null);
       setForms((fs) => fs?.map((x) => (x.folderId === d.id ? { ...x, folderId: null } : x)) ?? null);
-      setToast(`Folder "${d.name}" dihapus; formulir di dalamnya kembali ke Formulir saya`);
+      showToast(`Folder "${d.name}" dihapus; formulir di dalamnya kembali ke Formulir saya`);
       if (folder?.id === d.id) openFolder(null);
     } catch (e) {
-      setToast((e as Error).message);
+      showToast((e as Error).message);
     }
   }
 
@@ -162,9 +177,31 @@ function Dashboard() {
     try {
       await api(`/forms/${f.id}`, { method: "DELETE" });
       setForms((fs) => fs?.filter((x) => x.id !== f.id) ?? null);
-      setToast(`"${f.title}" dipindahkan ke sampah`);
+      showToast(`"${f.title}" dipindahkan ke sampah`, { label: "Urungkan", onClick: () => void restore(f) });
+      void reloadFolders();
     } catch (e) {
-      setToast((e as Error).message);
+      showToast((e as Error).message);
+    }
+  }
+
+  async function restore(f: FormSummary) {
+    try {
+      await api(`/forms/${f.id}/restore`, { method: "POST" });
+      await Promise.all([reloadForms(), reloadFolders()]);
+      showToast(`"${f.title}" dipulihkan`);
+    } catch (e) {
+      showToast((e as Error).message);
+    }
+  }
+
+  // Salinan dibuat di folder yang sama (milik pengguna ini) dan muncul di atas daftar.
+  async function copy(f: FormSummary) {
+    try {
+      await api<{ id: string }>(`/forms/${f.id}/copy`, { method: "POST" });
+      await Promise.all([reloadForms(), reloadFolders()]);
+      showToast(`Salinan "${f.title || "Formulir tanpa judul"}" dibuat`);
+    } catch (e) {
+      showToast((e as Error).message);
     }
   }
 
@@ -178,7 +215,13 @@ function Dashboard() {
   }, [forms, folders, folder, query]);
   const folderName = (f: FormSummary) => folders?.find((d) => d.id === f.folderId)?.name;
   const menu = (f: FormSummary) => (
-    <FormMenu form={f} onDelete={() => setToDelete(f)} onLeave={() => leave(f)} onMove={() => setToMove(f)} />
+    <FormMenu
+      form={f}
+      onDelete={() => setToDelete(f)}
+      onLeave={() => leave(f)}
+      onMove={() => setToMove(f)}
+      onCopy={() => copy(f)}
+    />
   );
 
   return (
@@ -298,6 +341,9 @@ function Dashboard() {
               <FolderPlus size={20} />
             </button>
           )}
+          <Link href="/forms/trash" className="icon-btn" aria-label="Sampah" title="Sampah">
+            <Trash2 size={20} />
+          </Link>
           <button
             className="icon-btn"
             onClick={() => changeView(view === "grid" ? "list" : "grid")}
@@ -393,7 +439,12 @@ function Dashboard() {
       <ConfirmDialog
         open={!!toDelete}
         title="Pindahkan ke sampah?"
-        message={<>&quot;{toDelete?.title}&quot; akan dipindahkan ke sampah dan tidak lagi menerima respons.</>}
+        message={
+          <>
+            &quot;{toDelete?.title}&quot; akan dipindahkan ke sampah dan tidak lagi menerima respons. Anda bisa
+            memulihkannya dari Sampah.
+          </>
+        }
         confirmLabel="Pindahkan"
         onConfirm={() => toDelete && remove(toDelete)}
         onClose={() => setToDelete(null)}
@@ -429,7 +480,11 @@ function Dashboard() {
         onSubmit={saveFolder}
         onClose={() => setFolderDialog(null)}
       />
-      <Snackbar message={toast} onClose={() => setToast(null)} />
+      <Snackbar
+        message={toast}
+        action={toastAction}
+        onClose={closeToast}
+      />
     </div>
   );
 }
@@ -476,11 +531,13 @@ function FormMenu({
   onDelete,
   onLeave,
   onMove,
+  onCopy,
 }: {
   form: FormSummary;
   onDelete: () => void;
   onLeave: () => void;
   onMove: () => void;
+  onCopy: () => void;
 }) {
   return (
     <Menu
@@ -505,6 +562,10 @@ function FormMenu({
           <button className="menu-item" onClick={() => (close(), onMove())}>
             <FolderInput size={18} className="text-[var(--muted)]" />
             Pindahkan ke…
+          </button>
+          <button className="menu-item" onClick={() => (close(), onCopy())}>
+            <Copy size={18} className="text-[var(--muted)]" />
+            Buat salinan
           </button>
           {form.role === "owner" ? (
             <button

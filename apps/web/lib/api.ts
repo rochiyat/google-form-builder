@@ -48,6 +48,15 @@ export interface FormSummary {
   updatedAt: string;
 }
 
+/** Formulir di Sampah (hanya pemilik). */
+export interface TrashedForm {
+  id: string;
+  title: string;
+  status: "draft" | "published";
+  responseCount: number;
+  deletedAt: string;
+}
+
 export interface Folder {
   id: string;
   name: string;

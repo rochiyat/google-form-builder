@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -143,4 +144,21 @@ func (s *Store) Remove(ctx context.Context, keys []string) error {
 		}
 	}
 	return first
+}
+
+// CopyPrefix menyalin semua objek berawalan from ke awalan to (mis. aset formulir yang disalin).
+// Mengembalikan jumlah objek yang disalin.
+func (s *Store) CopyPrefix(ctx context.Context, from, to string) (int, error) {
+	n := 0
+	for o := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: from, Recursive: true}) {
+		if o.Err != nil {
+			return n, o.Err
+		}
+		dst := minio.CopyDestOptions{Bucket: s.bucket, Object: to + strings.TrimPrefix(o.Key, from)}
+		if _, err := s.client.CopyObject(ctx, dst, minio.CopySrcOptions{Bucket: s.bucket, Object: o.Key}); err != nil {
+			return n, fmt.Errorf("salin %s: %w", o.Key, err)
+		}
+		n++
+	}
+	return n, nil
 }

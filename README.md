@@ -71,7 +71,14 @@ Test: `pnpm test:api` (validasi & percabangan), `pnpm test:collab` (pemetaan Yjs
 
 ## Yang sudah jalan
 
-- Dashboard: buat, buka, hapus (soft delete) form.
+- Dashboard: buat, buka, hapus form. Hapus memindahkan form ke **Sampah** (ikon sampah di dashboard,
+  `/forms/trash`); pemilik bisa memulihkannya dari sana atau lewat "Urungkan" di snackbar. Memulihkan
+  mengembalikan link publik, respons, kolaborator, dan folder. Belum ada hapus permanen atau
+  pengosongan Sampah otomatis.
+- Buat salinan (menu ⋮ kartu formulir): pemilik, Editor, dan Pelihat bisa menyalin. Salinan menjadi
+  milik penyalin dengan judul "Salinan dari …", berstatus draf, membawa pertanyaan, setelan, dan tema,
+  tanpa respons atau kolaborator, dan masuk ke folder penyalin yang sama. Gambar header dan gambar item
+  ikut disalin di storage sehingga tidak bergantung pada formulir asal.
 - Folder pribadi di dashboard: buat, ganti nama, hapus (formulir di dalamnya kembali ke "Formulir saya"),
   pindahkan formulir lewat menu ⋮ > Pindahkan ke…, dan buat formulir langsung di dalam folder yang dibuka.
   Penempatan bersifat per pengguna: kolaborator bisa menaruh formulir yang dibagikan ke foldernya sendiri
