@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 // Browser memanggil /api/* di origin yang sama; Next meneruskannya ke API Go.
@@ -6,6 +7,10 @@ import type { NextConfig } from "next";
 const API = process.env.API_INTERNAL_URL ?? "http://localhost:8080";
 
 const config: NextConfig = {
+  // Image Docker hanya membawa server hasil trace (tanpa node_modules penuh), jadi lebih kecil dan hemat RAM.
+  output: "standalone",
+  // Monorepo: trace dari root agar paket workspace ikut terbawa.
+  outputFileTracingRoot: path.join(__dirname, "../.."),
   transpilePackages: ["@formbuilder/form-schema", "@formbuilder/form-collab"],
   async headers() {
     // Selaras dengan Caddyfile: formulir publik boleh di-iframe, sisanya tidak.

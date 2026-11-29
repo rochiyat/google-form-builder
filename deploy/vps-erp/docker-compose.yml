@@ -1,0 +1,83 @@
+# Mode hemat: formbuilder menumpang di VPS ERP. Hanya api, worker, dan web yang berjalan di sini;
+# PostgreSQL (iqrolife-db), Redis (iqrolife-redis), MinIO (minio), dan Caddy (caddy) memakai container
+# ERP yang sudah ada lewat jaringan erp_default. Kolaborasi real-time nonaktif (editor memakai autosave).
+# Jalankan dari ~/formbuilder di VPS: docker compose up -d   (lihat README.md di folder ini)
+name: formbuilder
+
+x-api-env: &api-env
+  DATABASE_URL: postgres://formbuilder:${DB_PASSWORD:?isi DB_PASSWORD}@iqrolife-db:5432/formbuilder?sslmode=disable
+  REDIS_URL: redis://iqrolife-redis:6379/${REDIS_DB:-5}
+  WEB_ORIGIN: https://${FORM_DOMAIN:?isi FORM_DOMAIN}
+  TZ: Asia/Jakarta
+  S3_ENDPOINT: minio:9000
+  S3_USE_SSL: "false"
+  # Same-origin: Caddy meneruskan /formbuilder/* di domain formulir ke MinIO, jadi tidak perlu CORS.
+  S3_PUBLIC_URL: https://${FORM_DOMAIN}
+  S3_REGION: us-east-1
+  S3_BUCKET: formbuilder
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?isi S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?isi S3_SECRET_KEY}
+  TRASH_RETENTION: ${TRASH_RETENTION:-720h}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  APP_ENV: production
+  APP_VERSION: ${FORMBUILDER_TAG:-latest}
+  # Batas lunak heap Go, di bawah limit container agar GC bekerja sebelum OOM.
+  GOMEMLIMIT: 80MiB
+
+services:
+  formbuilder-api:
+    image: ghcr.io/rochiyat/formbuilder-api:${FORMBUILDER_TAG:-latest}
+    container_name: formbuilder-api
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      AUTH_MODE: google
+      SESSION_SECRET: ${SESSION_SECRET:?isi SESSION_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?isi GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?isi GOOGLE_CLIENT_SECRET}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:?isi TURNSTILE_SITE_KEY}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?isi TURNSTILE_SECRET_KEY}
+      NOTIFY_DELAY: ${NOTIFY_DELAY:-2m}
+    expose: ["8080"]
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # Antrean Asynq (ringkasan, email, export XLSX, Sampah, pembersihan storage). Image sama dengan api.
+  formbuilder-worker:
+    image: ghcr.io/rochiyat/formbuilder-api:${FORMBUILDER_TAG:-latest}
+    container_name: formbuilder-worker
+    restart: unless-stopped
+    entrypoint: ["/worker"]
+    environment:
+      <<: *api-env
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    depends_on: [formbuilder-api] # api menjalankan migrasi
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  formbuilder-web:
+    image: ghcr.io/rochiyat/formbuilder-web:${FORMBUILDER_TAG:-latest}
+    container_name: formbuilder-web
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://formbuilder-api:8080
+      NODE_OPTIONS: --max-old-space-size=160
+    expose: ["3000"]
+    depends_on: [formbuilder-api]
+    deploy:
+      resources:
+        limits:
+          memory: 224M
+
+networks:
+  default:
+    name: erp_default
+    external: true

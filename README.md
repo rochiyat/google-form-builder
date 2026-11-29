@@ -244,6 +244,11 @@ docker compose up --build
 # buka http://localhost  (lewat Caddy; API & web tidak diekspos langsung)
 ```
 
+**🪶 Deploy hemat (menumpang di VPS yang sudah punya PostgreSQL, Redis, MinIO, dan Caddy)**
+
+Hanya api, worker, dan web (± 200 MB RAM), image dibuild GitHub Actions ke GHCR. Langkahnya di
+[deploy/vps-erp/README.md](deploy/vps-erp/README.md).
+
 **💻 Mode development**
 
 ```bash

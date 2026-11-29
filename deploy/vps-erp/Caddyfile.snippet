@@ -1,0 +1,32 @@
+# Tambahkan ke ~/erp/Caddyfile, lalu: docker exec caddy caddy reload --config /etc/caddy/Caddyfile
+# Ganti forms.iqrolife.id bila FORM_DOMAIN berbeda.
+forms.iqrolife.id {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy formbuilder-api:8080
+	}
+
+	# Bucket MinIO lewat origin yang sama (presigned URL menunjuk ke sini). Host asli diteruskan
+	# apa adanya karena tanda tangan presigned URL memuat host.
+	handle /formbuilder/* {
+		request_body {
+			max_size 101MB
+		}
+		reverse_proxy minio:9000
+	}
+
+	handle {
+		reverse_proxy formbuilder-web:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# Halaman responden (/f/*) boleh di-iframe ("Sematkan HTML"); halaman lain hanya origin sendiri.
+	@not_public_form not path /f/*
+	header @not_public_form X-Frame-Options SAMEORIGIN
+}

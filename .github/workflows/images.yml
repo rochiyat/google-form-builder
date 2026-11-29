@@ -1,0 +1,99 @@
+# Uji, lalu build image produksi dan push ke GHCR. Deploy tetap manual dari VPS
+# (lihat deploy/vps-erp/README.md).
+name: Build & Push Images (GHCR)
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: formbuilder
+          POSTGRES_PASSWORD: formbuilder
+          POSTGRES_DB: formbuilder_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U formbuilder" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test API (termasuk test integrasi PostgreSQL & Redis)
+        working-directory: apps/api
+        env:
+          TEST_DATABASE_URL: postgres://formbuilder:formbuilder@localhost:5432/formbuilder_test?sslmode=disable
+          TEST_REDIS_URL: redis://localhost:6379/0
+        run: go vet ./... && go test ./...
+      - run: pnpm test:schema
+      - run: pnpm test:collab
+      - run: pnpm typecheck
+
+  image:
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: formbuilder-api
+            context: apps/api
+            file: apps/api/Dockerfile
+            build-args: ""
+          # Untuk VPS ERP: API dicapai lewat nama container, kolaborasi real-time nonaktif.
+          # Nilai ini dibaca saat build Next.js, jadi image web ini khusus deploy tersebut.
+          - name: formbuilder-web
+            context: .
+            file: apps/web/Dockerfile
+            build-args: |
+              API_INTERNAL_URL=http://formbuilder-api:8080
+              NEXT_PUBLIC_COLLAB_URL=
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,prefix=sha-,format=short
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          build-args: ${{ matrix.build-args }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
