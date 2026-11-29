@@ -47,7 +47,7 @@
   <tr>
     <td valign="top">
       <h4>📊 Respons</h4>
-      Ringkasan per pertanyaan, tabel individual, export CSV &amp; Excel, dan edit respons setelah mengirim.
+      Ringkasan per pertanyaan, tampilan spreadsheet, export CSV &amp; Excel, dan edit respons setelah mengirim.
     </td>
     <td valign="top">
       <h4>🛡️ Aman dari spam</h4>
@@ -107,7 +107,10 @@
 - Server memvalidasi ulang: hanya section yang benar-benar dilalui yang dicek, jawaban dari
   section yang dilewati dibuang, opsi/skala/grid/tanggal/regex/email diverifikasi, skor quiz dihitung.
   Kunci jawaban quiz tidak pernah dikirim ke browser responden.
-- Respons: ringkasan per pertanyaan dari `question_stats`, tabel individual, export CSV dan Excel (XLSX).
+- Respons: ringkasan per pertanyaan dari `question_stats`, tampilan individual, export CSV dan Excel (XLSX).
+  Tab **Spreadsheet** menampilkan semua respons sebagai tabel (satu baris per respons, satu kolom per
+  pertanyaan) dengan header dan nomor baris tetap saat digulir, pencarian di semua kolom, urutkan per
+  kolom, dan link file jawaban. Hanya baca; maksimal 5.000 baris, sisanya lewat export Excel.
   Pemilik dan Editor bisa menghapus satu respons (ikon sampah di tab Individual) atau semua respons
   (menu ⋮). Statistik ringkasan ikut dikurangi dan file jawaban dihapus dari storage.
 - Gambar header formulir (menu Tema), upload gambar untuk item gambar, dan pertanyaan "Upload file"

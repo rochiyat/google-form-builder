@@ -8,19 +8,18 @@ import {
   EllipsisVertical,
   Eye,
   FileSpreadsheet,
-  FileText,
   Inbox,
   LoaderCircle,
   Mail,
   Sheet,
   Trash2,
 } from "lucide-react";
-import { OTHER, isQuestion, type Answer, type Item } from "@formbuilder/form-schema";
+import { OTHER, isQuestion } from "@formbuilder/form-schema";
 import { api, ApiError, type EditableForm, type ExportJob, type ResponseRow, type Stat } from "@/lib/api";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { Menu } from "@/components/ui/Menu";
 import { Snackbar } from "@/components/ui/Snackbar";
-import { fileNameOf } from "@/lib/upload";
+import { FileLinks, formatAnswer } from "./answers";
 import { themeStyle } from "@/lib/theme";
 import { EditorHeader } from "./EditorHeader";
 
@@ -385,27 +384,6 @@ export function Responses({ id }: { id: string }) {
   );
 }
 
-function formatAnswer(q: Item, a?: Answer): string {
-  if (!a) return "";
-  if (a.text) return a.text;
-  if (a.number !== undefined) return String(a.number);
-  if (a.choices) {
-    return a.choices
-      .map((c) => (c === OTHER ? a.other ?? "" : q.options?.find((o) => o.id === c)?.label ?? c))
-      .join(", ");
-  }
-  if (a.grid) {
-    return Object.entries(a.grid)
-      .map(([r, cs]) => {
-        const row = q.grid?.rows.find((x) => x.id === r)?.label ?? r;
-        const cols = cs.map((c) => q.grid?.columns.find((x) => x.id === c)?.label ?? c).join("/");
-        return `${row}: ${cols}`;
-      })
-      .join("; ");
-  }
-  return a.files?.map(fileNameOf).join(", ") ?? "";
-}
-
 /** Poin satu jawaban; disimpan saat fokus keluar atau Enter. */
 function GradeInput({ value, max, onCommit }: { value: number; max: number; onCommit: (p: number) => void }) {
   const [v, setV] = useState(String(value));
@@ -430,22 +408,5 @@ function GradeInput({ value, max, onCommit }: { value: number; max: number; onCo
       />
       / {max}
     </label>
-  );
-}
-
-function FileLinks({ formId, keys }: { formId: string; keys: string[] }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {keys.map((key) => (
-        <a
-          key={key}
-          href={`/api/forms/${formId}/files?key=${encodeURIComponent(key)}`}
-          className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--line)] bg-white px-3 py-1.5 text-sm hover:bg-gray-50"
-        >
-          <FileText size={16} className="shrink-0 text-[var(--brand)]" />
-          <span className="truncate">{fileNameOf(key)}</span>
-        </a>
-      ))}
-    </div>
   );
 }

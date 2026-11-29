@@ -8,7 +8,7 @@ import { CollaboratorsDialog } from "./CollaboratorsDialog";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { AppLogo } from "@/components/ui/AppLogo";
 
-export type EditorTab = "questions" | "responses" | "settings";
+export type EditorTab = "questions" | "responses" | "settings" | "sheet";
 
 type Props = {
   id: string;
@@ -29,6 +29,7 @@ export function EditorHeader({ id, title, tab, status, actions, responseCount }:
     { key: "questions", label: "Pertanyaan", href: `/forms/${id}/edit` },
     { key: "responses", label: "Respons", href: `/forms/${id}/responses` },
     { key: "settings", label: "Setelan", href: `/forms/${id}/edit?tab=settings` },
+    { key: "sheet", label: "Spreadsheet", href: `/forms/${id}/sheet` },
   ];
 
   return (
