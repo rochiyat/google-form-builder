@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -69,12 +70,20 @@ func (s *Store) Init(ctx context.Context, webOrigin string) error {
 	if !ok {
 		return fmt.Errorf("bucket %s belum dibuat", s.bucket)
 	}
-	return s.client.SetBucketCors(ctx, s.bucket, cors.NewConfig([]cors.Rule{{
+	err = s.client.SetBucketCors(ctx, s.bucket, cors.NewConfig([]cors.Rule{{
 		AllowedOrigin: []string{webOrigin},
 		AllowedMethod: []string{http.MethodPut, http.MethodGet},
 		AllowedHeader: []string{"*"},
 		MaxAgeSeconds: 3600,
 	}}))
+	// MinIO tidak mendukung CORS per bucket; CORS-nya diatur global lewat MINIO_API_CORS_ALLOW_ORIGIN
+	// (bawaan: semua origin). Storage seperti itu tetap bisa dipakai.
+	if code := minio.ToErrorResponse(err).Code; code == "NotImplemented" || code == "MethodNotAllowed" {
+		slog.Warn("storage tidak mendukung CORS per bucket; pastikan CORS storage mengizinkan WEB_ORIGIN",
+			"bucket", s.bucket, "origin", webOrigin)
+		return nil
+	}
+	return err
 }
 
 // PresignPut menandatangani upload satu objek. Content-Type dan Content-Length ikut
