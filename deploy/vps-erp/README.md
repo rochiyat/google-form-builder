@@ -116,7 +116,7 @@ for DB in db_iqrolife db_kss db_notification ftd formbuilder; do
 # blok baru setelah backup bucket ftd (pola sama):
 if docker ps --format '{{.Names}}' | grep -qx minio; then
     echo "Backing up MinIO bucket formbuilder..."
-    docker exec minio sh -c 'rm -rf /tmp/fb-files && mc alias set bk http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && mc mirror --quiet bk/formbuilder /tmp/fb-files >/dev/null && mc alias rm bk >/dev/null'
+    docker exec minio sh -c 'rm -rf /tmp/fb-files && mkdir -p /tmp/fb-files && mc alias set bk http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && mc mirror --quiet bk/formbuilder /tmp/fb-files >/dev/null && mc alias rm bk >/dev/null'
     docker cp minio:/tmp/fb-files - | gzip > "$BACKUP_DIR/formbuilder_files_${TIMESTAMP}.tar.gz"
     docker exec minio rm -rf /tmp/fb-files
 fi
