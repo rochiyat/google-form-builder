@@ -17,9 +17,9 @@ import (
 
 const sheet = "Respons"
 
-// buildXLSX menulis semua respons form ke w. Kolom mengikuti draft terbaru (seperti tab Respons);
+// BuildXLSX menulis semua respons form ke w. Kolom mengikuti draft terbaru (seperti tab Respons);
 // label opsi diambil dari versi yang diisi responden agar tetap benar setelah opsi diubah.
-func buildXLSX(ctx context.Context, st *store.Store, formID string, w io.Writer) (int, error) {
+func BuildXLSX(ctx context.Context, st *store.Store, formID string, w io.Writer) (int, error) {
 	src, err := st.LoadExportSource(ctx, formID)
 	if err != nil {
 		return 0, err
@@ -46,7 +46,10 @@ func buildXLSX(ctx context.Context, st *store.Store, formID string, w io.Writer)
 	dateFmt := "yyyy-mm-dd hh:mm"
 	stamp, _ := f.NewStyle(&excelize.Style{CustomNumFmt: &dateFmt})
 
-	head := []any{excelize.Cell{StyleID: bold, Value: "Waktu"}, excelize.Cell{StyleID: bold, Value: "Email"}}
+	head := []any{excelize.Cell{StyleID: bold, Value: "Waktu"}}
+	if src.HasEmail {
+		head = append(head, excelize.Cell{StyleID: bold, Value: "Email"})
+	}
 	if src.IsQuiz {
 		head = append(head, excelize.Cell{StyleID: bold, Value: "Skor"})
 	}
@@ -65,7 +68,10 @@ func buildXLSX(ctx context.Context, st *store.Store, formID string, w io.Writer)
 		if !ok {
 			version = src.Schema
 		}
-		row := []any{excelize.Cell{StyleID: stamp, Value: r.SubmittedAt.In(time.Local)}, deref(r.Email)}
+		row := []any{excelize.Cell{StyleID: stamp, Value: r.SubmittedAt.In(time.Local)}}
+		if src.HasEmail {
+			row = append(row, deref(r.Email))
+		}
 		if src.IsQuiz {
 			score := ""
 			if r.Score != nil && r.MaxScore != nil {

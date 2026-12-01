@@ -76,10 +76,12 @@ export function Responses({ id }: { id: string }) {
   const count = (q: string, o: string) => stats.find((s) => s.questionId === q && s.optionId === o)?.count ?? 0;
 
   function exportCsv() {
-    const head = ["Waktu", "Email", ...questions.map((q) => q.title)];
+    // Kolom Email hanya bila email dikumpulkan, sama dengan export Excel.
+    const withEmail = !!form?.settings.collectEmail || rows.some((r) => r.email);
+    const head = ["Waktu", ...(withEmail ? ["Email"] : []), ...questions.map((q) => q.title)];
     const body = rows.map((r) => [
       new Date(r.submittedAt).toLocaleString("id-ID"),
-      r.email ?? "",
+      ...(withEmail ? [r.email ?? ""] : []),
       ...questions.map((q) => formatAnswer(q, r.answers[q.id])),
     ]);
     const csv = [head, ...body].map((l) => l.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(",")).join("\n");

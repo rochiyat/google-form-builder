@@ -103,6 +103,9 @@ func (s *Store) FailExport(ctx context.Context, id, msg string) error {
 type ExportSource struct {
 	Title    string
 	IsQuiz   bool
+	// HasEmail: kolom Email ditampilkan bila setelan "Kumpulkan alamat email" aktif atau ada respons
+	// lama yang punya email (setelan bisa dimatikan setelah respons masuk).
+	HasEmail bool
 	Schema   formschema.Form
 	Versions map[string]formschema.Form
 }
@@ -119,8 +122,11 @@ type ExportRow struct {
 func (s *Store) LoadExportSource(ctx context.Context, formID string) (*ExportSource, error) {
 	src := ExportSource{Versions: map[string]formschema.Form{}}
 	var settings formschema.Settings
-	err := s.db.QueryRow(ctx, `SELECT title, draft_schema, settings FROM forms WHERE id = $1`, formID).
-		Scan(&src.Title, &src.Schema, &settings)
+	var anyEmail bool
+	err := s.db.QueryRow(ctx, `SELECT title, draft_schema, settings,
+		EXISTS (SELECT 1 FROM responses WHERE form_id = $1 AND email IS NOT NULL AND email <> '')
+		FROM forms WHERE id = $1`, formID).
+		Scan(&src.Title, &src.Schema, &settings, &anyEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -128,6 +134,7 @@ func (s *Store) LoadExportSource(ctx context.Context, formID string) (*ExportSou
 		return nil, err
 	}
 	src.IsQuiz = settings.IsQuiz
+	src.HasEmail = settings.CollectEmail || anyEmail
 	rows, err := s.db.Query(ctx, `SELECT id, schema FROM form_versions WHERE form_id = $1`, formID)
 	if err != nil {
 		return nil, err

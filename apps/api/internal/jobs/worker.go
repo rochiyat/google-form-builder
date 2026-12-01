@@ -180,7 +180,7 @@ func (w *Worker) export(ctx context.Context, t *asynq.Task) error {
 		return asynq.SkipRetry
 	}
 	var buf bytes.Buffer
-	rows, err := buildXLSX(ctx, w.Store, e.FormID, &buf)
+	rows, err := BuildXLSX(ctx, w.Store, e.FormID, &buf)
 	if err == nil {
 		key := fmt.Sprintf("exports/%s/%s.xlsx", e.FormID, e.ID)
 		if err = w.Blob.Put(ctx, key, &buf, int64(buf.Len()), xlsxType); err == nil {
